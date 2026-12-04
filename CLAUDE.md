@@ -1841,3 +1841,17 @@ line here, exactly like the converter features.
   for antivirus false positives.
 - Item 12 ideas: presets, batch queue, PWA/offline.
 
+## Progress board
+
+The owner's progress board reads `docs/` from the most recently pushed branch. Goals are in
+`docs/GOALS.md`, milestones in `docs/MILESTONES.md`, work in `docs/specs/NNN-<slug>.md` with tickets in
+`docs/specs/NNN-<slug>/NN-<slug>.md`, ideas in `docs/BACKLOG.md` (`- [source, YYYY-MM-DD] item`, newest
+at the top). Keep them current while you work, not only at the end:
+- Starting a spec or ticket: set `Status: in-progress` and commit. Finishing: `Status: done` and commit.
+  Statuses: `ready-for-agent` | `in-progress` | `done` | `wontfix`. Keep `Blocked by:` (`NN, NN` or `None`) current.
+- New work gets a spec (and tickets if it has steps) naming its `Milestone:` and `Goals:`.
+- A milestone starts or is met: set its `- Status:` (`planned` | `active` | `done`) in the same commit.
+- Push after each of these commits.
+- At session end, add an entry at the top of `docs/SESSION_LOG.md`: `## YYYY-MM-DD: <title>`, then
+  `- Done:`, `- Next:`, `- Blockers:` and `- Spec status:` bullets.
+The roadmap in `CLAUDE.md` keeps the detail; tick it and the matching ticket in the same commit.
