@@ -38,4 +38,4 @@
 ## M8: Every Beslintu PC's file viewer
 - Goals: G3, G4
 - Done when: Spec 016 is done and released.
-- Status: planned
+- Status: active

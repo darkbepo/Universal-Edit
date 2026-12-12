@@ -1,7 +1,8 @@
 # 01: 3D view fails on Ubuntu 26.04
 
-Status: ready-for-agent
+Status: in-progress
 Blocked by: None
+Claimed by: Claude Code · manly-nvme · 2026-12-13 00:04
 Milestone: M8
 Goals: G3, G4
 
