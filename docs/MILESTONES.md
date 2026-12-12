@@ -34,3 +34,8 @@
 - Goals: G2
 - Done when: Vector, font, subtitle and data editors ship in both apps.
 - Status: active
+
+## M8: Every Beslintu PC's file viewer
+- Goals: G3, G4
+- Done when: Spec 016 is done and released.
+- Status: planned
