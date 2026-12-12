@@ -221,7 +221,10 @@ class ViewerPage(QWidget):
         self.placeholder.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.placeholder.setWordWrap(True)
         self.center = QStackedWidget()
-        self.center.addWidget(self.view)
+        # Without OpenGL the view stays out of the window: Qt can't show any window that holds
+        # an OpenGL widget then, so the whole app would be invisible, not just the model.
+        if not self.view.failed:
+            self.center.addWidget(self.view)
         self.center.addWidget(self.placeholder)
         body.addWidget(self.center, 1)
         self.side = QStackedWidget()

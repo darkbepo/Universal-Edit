@@ -99,6 +99,7 @@ def test_renders_pixels(window, models, qtbot):
     if page.view.failed:
         assert page.center.currentWidget() is page.placeholder  # says why, no blank area
         assert "OpenGL" in page.placeholder.text()
+        assert page.center.indexOf(page.view) == -1  # or Qt can't show the window at all
         pytest.skip(f"no OpenGL here: {page.view.failed}")
     qtbot.waitUntil(lambda: page.view._ready, timeout=5000)
     img = page.view.grabFramebuffer()
