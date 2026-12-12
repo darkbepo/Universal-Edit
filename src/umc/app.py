@@ -131,6 +131,16 @@ def main(argv: list[str] | None = None) -> int:
         activate_all()
         return run(Path(args[1] if len(args) > 1 else "umc-selftest.txt"))
 
+    if args[:1] == ["--test-opengl"]:  # CI, on a virtual screen: can the 3D view start?
+        from PySide6.QtWidgets import QApplication
+
+        from umc.gui.editor3d.gl_view import gl_problem
+
+        _app = QApplication(sys.argv[:1])
+        problem = gl_problem()
+        print(problem or "OpenGL works", flush=True)
+        return 1 if problem else 0
+
     if args[:1] == ["--install-addon"]:  # the installer / CI: an editor from a local zip
         from umc.core.addons import run_cli as install_addon
 

@@ -116,6 +116,11 @@ a.binaries = [
     if not ("/" not in b[0].replace("\\", "/") and b[0].lower() in _ffmpeg_dlls
             and Path(b[1]).resolve().parent == _bin)
 ]
+# The C++ runtime comes from the system on Linux (Depends of the .deb). The system's graphics
+# driver loads into the app too and needs its own, newer one: with the build machine's copy
+# loaded first, OpenGL failed on Ubuntu 26.04. The system's is never older than the build's.
+SYSTEM_LIBS = {"libstdc++.so.6", "libgcc_s.so.1"} if sys.platform.startswith("linux") else set()
+a.binaries = [b for b in a.binaries if Path(b[0]).name not in SYSTEM_LIBS]
 pyz = PYZ(a.pure)
 exe = EXE(
     pyz,

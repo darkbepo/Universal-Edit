@@ -256,6 +256,9 @@ import). Things that differ there:
   `LD_LIBRARY_PATH` (bundled libstdc++ → the system FFmpeg failed "GLIBCXX_3.4.32 not found" on
   Debian 13 / Ubuntu 24.04) and `QT_PLUGIN_PATH` / `QML2_IMPORT_PATH`; `app.restore_child_library_path`
   (first thing in `main`) and `app.forget_bundled_qt_paths` (right after the QApplication) undo it.
+- **The .deb must not carry `libstdc++` / `libgcc_s`** (`SYSTEM_LIBS` in `umc.spec`): the
+  system's graphics driver loads into the app and needs the newer system copy, else no OpenGL
+  (Ubuntu 26.04). `universal-edit --test-opengl` checks it; the install tests run it under Xvfb.
 - Old distro tools: Pandoc < 2.19 (Debian 12) has `--self-contained`, not `--embed-resources`
   (`pandoc.embed_option`); FFmpeg 4 has `-vsync`, not `-fps_mode` (`ffmpeg._compat`); test
   videos are rotated with `tests/conftest.rotated_copy_args` (`-display_rotation` is FFmpeg 6+).
@@ -280,7 +283,7 @@ import). Things that differ there:
   `python:3.12-bookworm` container (Debian 12: glibc 2.36, FFmpeg 5.1 — the oldest supported;
   Ubuntu 22.04 was dropped, its FFmpeg 4.4 has no `-fps_mode` and writes rotations backwards),
   so the .deb needs `ffmpeg (>= 7:5.1)` and `libc6 (>= 2.36)`; then installed + `--self-test`ed +
-  removed on clean debian:12 / 13 and ubuntu:24.04 containers. `test-linux.yml`'s
+  removed on clean debian:12 / 13 and ubuntu:24.04 / 26.04 containers. `test-linux.yml`'s
   `test-oldest` job runs pytest on Debian 12 too (ubuntu-latest has the newest FFmpeg). On Linux `packaging/umc.spec` bundles every
   editor (no add-ons) and writes the `editors_bundled` marker: `addons.bundled()` /
   `from_source()` then treat them as present. `scripts/build_deb.py` → `/opt/universal-edit`,

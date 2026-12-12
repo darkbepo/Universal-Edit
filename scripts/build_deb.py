@@ -41,6 +41,7 @@ DEPENDS = [
     "ffmpeg (>= 7:5.1)",
     "libc6 (>= 2.36)",
     "libstdc++6",
+    "libgcc-s1",
     "libegl1",
     "libgl1",
     "libfontconfig1",
