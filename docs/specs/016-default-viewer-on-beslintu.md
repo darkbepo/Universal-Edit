@@ -1,8 +1,7 @@
 # 016: Good enough to be every PC's file viewer
 
-Status: in-progress
-Blocked by: None
-Claimed by: Claude Code · manly-nvme · 2026-12-13 00:04
+Status: ready-for-agent
+Blocked by: 03
 Milestone: M8
 Goals: G3, G4
 

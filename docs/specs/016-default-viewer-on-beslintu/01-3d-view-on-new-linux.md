@@ -1,8 +1,7 @@
 # 01: 3D view fails on Ubuntu 26.04
 
-Status: in-progress
+Status: done
 Blocked by: None
-Claimed by: Claude Code · manly-nvme · 2026-12-13 00:04
 Milestone: M8
 Goals: G3, G4
 
@@ -20,5 +19,12 @@ Likely fix: leave `libstdc++.so.6` (and `libgcc_s.so.1`) out of
 `libstdc++6` and `libgcc-s1`. Check the other bundled system libraries the
 driver shares (libexpat, libzstd, libxcb) in the same go.
 
-- [ ] A 3D file shows on Ubuntu 26.04, and still on Debian 12.
-- [ ] The packaged self-test or install test fails if OpenGL can't start.
+- [x] A 3D file shows on Ubuntu 26.04, and still on Debian 12.
+- [x] The packaged self-test or install test fails if OpenGL can't start.
+
+## Comments
+- 2026-12-13: Fixed in 1.2.3: `libstdc++` and `libgcc_s` are left out of the Linux build and
+  come from the system. The install tests now run `universal-edit --test-opengl` under Xvfb,
+  with ubuntu:26.04 added. Tried on Beslintu's AMD laptop: model shown in viewer and editor.
+  Also held vtracer below 1.0 and manifold3d below 4: their new major versions broke tracing
+  and logo merging.
