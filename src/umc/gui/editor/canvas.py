@@ -51,6 +51,14 @@ def _checker() -> QPixmap:
     return pm
 
 
+def smooth_scaling(zoom: float, dpr: float) -> bool:
+    """Whether the picture is drawn smoothed. ``zoom × dpr`` = screen pixels per picture pixel:
+    whole numbers (100 % at 100 % / 200 % scaling) and big zooms stay crisp, but 100 % at a
+    125 % / 150 % screen would repeat every 2nd–4th pixel (uneven), so that is smoothed."""
+    scale = zoom * dpr
+    return scale < 2 and abs(scale - round(scale)) > 1e-6
+
+
 class EditorCanvas(QWidget):
     changed = Signal()  # after any push / undo / redo
     color_picked = Signal(tuple, str)  # colour, button
@@ -297,7 +305,10 @@ class EditorCanvas(QWidget):
             return
         target = self._image_rect(self.doc.bounds)
         p.fillRect(target, self._checker)
-        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, self.zoom < 1)
+        p.setRenderHint(
+            QPainter.RenderHint.SmoothPixmapTransform,
+            smooth_scaling(self.zoom, self.devicePixelRatioF()),
+        )
         view = self._image_rect(self._view)
         p.drawImage(view, self._cache)
         if self._view != self.doc.bounds:  # the pasteboard: shown faded, not part of the picture

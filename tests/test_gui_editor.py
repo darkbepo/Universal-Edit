@@ -1517,3 +1517,22 @@ def test_effects_in_the_layer_menu(page, qtbot):
     texts = [a.text() for a in sub.actions()]
     assert "Glow…  ✓" in texts and "Clear layer effects" in texts
     assert any(a.text().startswith("Rasterize") for a in menu.actions())
+
+
+@pytest.mark.parametrize(
+    ("zoom", "dpr", "smooth"),
+    [
+        (1, 1, False),  # 100 % on a 100 % screen: one screen pixel per picture pixel
+        (0.5, 1, True),
+        (0.5, 2, False),  # 100 % scaling of a 200 % screen: whole pixels
+        (1, 1.25, True),  # 125 % / 150 % screens: uneven nearest-neighbour columns otherwise
+        (1, 1.5, True),
+        (1, 2, False),
+        (2, 1.25, False),  # zoomed in: crisp pixels for pixel work
+        (3, 1, False),
+    ],
+)
+def test_smooth_scaling(zoom, dpr, smooth):
+    from umc.gui.editor.canvas import smooth_scaling
+
+    assert smooth_scaling(zoom, dpr) is smooth
