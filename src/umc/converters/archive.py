@@ -124,6 +124,7 @@ class ArchiveConverter(Converter):
                 if not files:
                     raise ConversionError(f"“{f.name}” doesn't contain any files.")
                 entries = [(p, p.relative_to(root).as_posix()) for p in sorted(files)]
+                entries += _empty_folders(f, root, o.source_password)
                 dest = unique_path(job.output_dir_for(f.path), f.stem, job.target.ext)
                 job.report((i + 0.5) / n, f"Writing {dest.name}")
                 archive.create(
@@ -193,6 +194,25 @@ class PackConverter(Converter):
         )
         job.report(1.0, "Done")
         return [dest]
+
+
+def _empty_folders(f: DetectedFile, root: Path, password: str) -> list[tuple[Path, str]]:
+    """The archive's empty folders (extracting writes only files), made below ``root`` so the
+    repacked archive keeps them."""
+    try:
+        listed = archive.entries(f.path, f.ext, password).entries
+    except ConversionError:
+        return []  # only the folders are lost
+    out = []
+    for e in listed:
+        target = archive.safe_target(root, e.name) if e.is_dir else None
+        if target is None or (target.is_dir() and any(target.iterdir())):
+            continue
+        target.mkdir(parents=True, exist_ok=True)
+        out.append((target, target.relative_to(root).as_posix()))
+    # a folder that now holds an empty folder isn't empty itself
+    names = {n for _, n in out}
+    return [(p, n) for p, n in out if not any(m.startswith(n + "/") for m in names)]
 
 
 def _unique_dir(parent: Path, stem: str) -> Path:

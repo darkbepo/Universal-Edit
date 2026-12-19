@@ -43,7 +43,7 @@ LEVELS = {
 Progress = Callable[[float], None]
 
 
-def _safe_target(root: Path, name: str) -> Path | None:
+def safe_target(root: Path, name: str) -> Path | None:
     """Where ``name`` goes below ``root``; None if it would escape (absolute, ``..``, drive)."""
     parts = [p for p in PurePosixPath(name.replace("\\", "/")).parts if p not in ("", ".", "/")]
     if not parts or any(p == ".." or ":" in p for p in parts):
@@ -97,7 +97,7 @@ def _place(dest: Path, rel: str, unique: bool) -> Path | None:
     existing file is never replaced: ``name (1).ext``."""
     from umc.core.job import unique_path
 
-    target = _safe_target(dest, rel)
+    target = safe_target(dest, rel)
     if target is not None and unique and target.exists():
         target = unique_path(target.parent, target.stem, target.suffix.lstrip("."))
     return target
@@ -253,7 +253,7 @@ def _extract_7z(src, dest, password, progress, cancel, pick, unique) -> list[Pat
                     for e in zf.list()
                     if not e.is_directory and not e.is_symlink and pick(e.filename)
                 ]
-                names = [e.filename for e in entries if _safe_target(staging, e.filename)]
+                names = [e.filename for e in entries if safe_target(staging, e.filename)]
                 if cancel.is_set():
                     raise ConversionCancelled()
                 if names:
@@ -273,7 +273,7 @@ def _extract_7z(src, dest, password, progress, cancel, pick, unique) -> list[Pat
         }
         out = []
         for name in names:
-            found = _safe_target(staging, name)
+            found = safe_target(staging, name)
             rel = pick(name)
             if found is None or rel is None or not found.is_file() or found.is_symlink():
                 continue
@@ -747,7 +747,7 @@ def _rewrite_7z(src, tmp, password, contents, dropped, adds, progress, cancel) -
             extract(src, "7z", work_dir, password, lambda f: progress(f * 0.5), cancel, only=names)
         files: list[tuple[Path, str]] = []
         for e in keep:
-            path = _safe_target(work_dir, e.name)
+            path = safe_target(work_dir, e.name)
             if path is None:
                 continue
             if e.is_dir:

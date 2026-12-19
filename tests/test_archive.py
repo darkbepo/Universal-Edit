@@ -116,7 +116,8 @@ def test_rar_can_be_read(tmp_path, name):
     [out] = convert([FIXTURES / name], "zip", tmp_path)
     with zipfile.ZipFile(out) as zf:
         names = set(zf.namelist())
-    assert names == ({"test.txt", "testdir/test.txt"} if "rar4" in name else {"test.bin"})
+    rar4 = {"test.txt", "testdir/test.txt", "testemptydir/"}  # its empty folder is kept
+    assert names == (rar4 if "rar4" in name else {"test.bin"})
 
 
 @needs_bsdtar
@@ -222,3 +223,19 @@ def test_repacking_keeps_the_executable_bit(scripts, tmp_path):
     out = tmp_path / "out"
     archive.extract(tar, "tar.gz", out, "", lambda _f: None, threading.Event())
     assert (out / "bin" / "run.sh").stat().st_mode & 0o111 == 0o111
+
+
+def _dirs(path: Path) -> set[str]:
+    ext = detect(path).ext
+    return {e.name.rstrip("/") for e in archive.entries(path, ext).entries if e.is_dir}
+
+
+@pytest.mark.parametrize("fmt", ["7z", "tar.gz"])
+def test_repacking_keeps_empty_folders(sample_zip, tmp_path, fmt):
+    [out] = convert([sample_zip], fmt, tmp_path)
+    assert "empty-dir" in _dirs(out)
+    [back] = convert([out], "zip", tmp_path / "back")
+    with zipfile.ZipFile(back) as zf:
+        assert "empty-dir/" in zf.namelist()
+    [locked] = convert([sample_zip], "7z", tmp_path / "locked", password="pw")
+    assert "readme.txt" in _names(locked, "pw")
