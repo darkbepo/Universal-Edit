@@ -75,3 +75,37 @@ def test_missing_libreoffice_raises_tool_missing(media, tmp_path, monkeypatch):
         convert([media / "notes.txt"], "doc:doc", tmp_path)
     assert info.value.tool == "LibreOffice"
     assert "libreoffice.org" in info.value.download_url
+
+
+def test_libreoffice_csv_filters_ignore_the_system_locale():
+    from umc.converters import document
+
+    imp = document._LO_IMPORT["csv"].split(":", 1)[1].split(",")
+    assert imp[:3] == ["44", "34", "76"] and imp[5] == "1033"  # token 6 = language
+    exp = document._LO_CALC_EXPORT["csv"].split(":", 1)[1].split(",")
+    assert exp[5] == "1033" and exp[7] == "true" and exp[8] == "false"  # numbers, not "as shown"
+
+
+@needs_soffice
+def test_csv_numbers_survive_a_danish_locale(tmp_path, monkeypatch):
+    import threading
+
+    import openpyxl
+
+    from umc.converters import document
+    from umc.tools import libreoffice
+
+    monkeypatch.delenv("LC_ALL", raising=False)
+    monkeypatch.delenv("LC_CTYPE", raising=False)
+    monkeypatch.setenv("LANG", "da_DK.UTF-8")
+    src = tmp_path / "t.csv"
+    src.write_text("a,b\n3.14,1.5\n", encoding="utf-8")
+    out = libreoffice.convert(
+        src,
+        "xlsx",
+        tmp_path / "t.xlsx",
+        cancel_event=threading.Event(),
+        import_filter=document._LO_IMPORT["csv"],
+    )
+    rows = [[c.value for c in r] for r in openpyxl.load_workbook(out).active.iter_rows()]
+    assert rows == [["a", "b"], [3.14, 1.5]]

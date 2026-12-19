@@ -63,8 +63,13 @@ _LO_EXPORT = {
     "txt": "Text (encoded):UTF8",
     "html": "HTML (StarWriter)",
 }
+# CSV filter tokens (help.libreoffice.org "CSV Filter Options"): separator, quote, charset
+# (76 = UTF-8), first line, column formats, language (1033 = English-US, so "3.14" is a number
+# and "1.5" no date whatever the system locale), then on export: quote all text, numbers as
+# numbers, *not* "as shown" (full precision, no thousands separators).
+_CSV_TOKENS = "44,34,76,1,,1033"
 _LO_CALC_EXPORT = {
-    "csv": "Text - txt - csv (StarCalc):44,34,76",
+    "csv": f"Text - txt - csv (StarCalc):{_CSV_TOKENS},false,true,false",
     "pdf": "calc_pdf_Export",
     "html": "HTML (StarCalc)",
 }
@@ -73,7 +78,7 @@ _LO_IMPORT = {
     "html": "HTML (StarWriter)",
     "txt": "Text (encoded):UTF8",
     "pdf": "writer_pdf_import",
-    "csv": "CSV:44,34,76",
+    "csv": f"CSV:{_CSV_TOKENS}",
 }
 
 
