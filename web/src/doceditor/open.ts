@@ -3,6 +3,7 @@
  * `src/umc/doceditor/io.py`). ODT and RTF are turned into DOCX by the page's converter first.
  */
 
+import { decode as decodeTextFile, type TextFile } from "../codeedit/textfile";
 import { canonicalExt } from "../core/detect";
 import { unzipPackage } from "./docx-package";
 import { readDocx } from "./docx-read";
@@ -147,7 +148,17 @@ export async function openDocument(
     if (hasDroppedFormats(text)) warnings.push(W_MDFORMAT);
     doc = opened(html, "md", { images, warnings, frontMatter: front, normalised: true });
   } else if (ext === "txt") {
-    doc = opened(txtToHtml(decodeLimited(bytes)), "txt");
+    let found: TextFile | null = null;
+    try {
+      found = decodeTextFile(bytes);
+    } catch {
+      // not text after all: read it as before
+    }
+    if (found === null) doc = opened(txtToHtml(decodeLimited(bytes)), "txt");
+    else {
+      if (pyLen(found.text) > MAX_CHARS) throw new Error(TOO_LARGE);
+      doc = opened(txtToHtml(found.text), "txt", { textFile: found });
+    }
   } else if (ext === "html") {
     const source = decodeText(bytes);
     const { html, images, warnings } = normaliseHtmlReport(source);

@@ -23,6 +23,7 @@ import type { ConversionClient } from "../../worker/client";
 import { FindBar } from "./findbar";
 import { FormatBar, browserAsker, type Asker } from "./formatbar";
 import { backLabel } from "../back";
+import type { TextFile } from "../../codeedit/textfile";
 import { DocView, EDITOR_KEYS, NOT_A_PICTURE, pictureExt, plainText } from "./view";
 
 export const ONLY_ONE = "Only one document can be edited at a time.";
@@ -129,6 +130,7 @@ export class DocEditorPage {
   private readonly saveAsBtn: HTMLButtonElement;
   private readonly saveDialog: HTMLDialogElement;
   private source: { name: string; stem: string; format: string } | null = null;
+  private textFile: TextFile | null = null; // TXT: how the opened file was written
   /** A new document from the start screen: the first Save asks where, like Save as. */
   private untitled = false;
   private warnings: string[] = [];
@@ -431,6 +433,7 @@ export class DocEditorPage {
     this.view.load({ html: "", images: new Map(), sourceFormat: "docx", warnings: [], frontMatter: "", title: "", template: null });
     this.loads++;
     this.source = { name: UNTITLED, stem: UNTITLED, format: "docx" };
+    this.textFile = null;
     this.untitled = true;
     this.warnings = [];
     this.warned = false;
@@ -481,6 +484,7 @@ export class DocEditorPage {
       this.view.load(doc);
       this.loads++;
       this.source = { name: file.name, stem: stemOf(file.name), format: doc.sourceFormat };
+      this.textFile = doc.textFile ?? null;
       this.untitled = false;
       this.warnings = [...doc.warnings];
       this.warned = false;
@@ -617,6 +621,7 @@ export class DocEditorPage {
 
   private async writeNow(target: SaveTarget): Promise<boolean> {
     const content = this.view.content();
+    if (this.source?.format === "txt") content.textFile = this.textFile; // its encoding, line endings
     // edits made while saving stay unsaved: this document (the version saved) is marked clean
     const saved = this.view.view.state.doc;
     const loaded = this.loads;

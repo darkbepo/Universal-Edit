@@ -1,5 +1,7 @@
 /** Shared types for the document editor (port of src/umc/doceditor/types.py; no DOM). */
 
+import type { TextFile } from "../codeedit/textfile";
+
 /** Picture bytes by the name the HTML refers to them with ("img/1.png"). */
 export type DocImages = Map<string, Uint8Array>;
 
@@ -60,6 +62,8 @@ export interface OpenedDocument {
   title: string;
   /** The original DOCX bytes when the source was DOCX (styles, page setup and headers are kept). */
   template: Uint8Array | null;
+  /** TXT: its encoding, BOM and line endings, as read. */
+  textFile?: TextFile | null;
   /** `html` is already the normalised subset (normaliseHtml output), so loading it into the
    * editor needn't normalise it again — on a big file that second pass froze the page ~1 s. */
   normalised?: boolean;
@@ -72,6 +76,8 @@ export interface SaveContent {
   frontMatter: string;
   title: string;
   template: Uint8Array | null;
+  /** TXT: its encoding, BOM and line endings, as read. */
+  textFile?: TextFile | null;
 }
 
 /** One plain-language sentence for the "parts that will be lost" notice. */

@@ -516,7 +516,7 @@ from PySide6.QtWidgets import QFileDialog, QMessageBox  # noqa: E402
 from umc.core.errors import ConversionError, ToolMissingError  # noqa: E402
 from umc.doceditor import save as save_mod  # noqa: E402
 from umc.doceditor.docx_writer import write  # noqa: E402
-from umc.doceditor.types import W_HEADERS, warning_text  # noqa: E402
+from umc.doceditor.types import W_COMMENTS, warning_text  # noqa: E402
 from umc.gui.doceditor import doc_editor_page as page_mod  # noqa: E402
 from umc.gui.doceditor.doc_editor_page import DocEditorPage  # noqa: E402
 from umc.gui.tool_dialog import ToolMissingDialog  # noqa: E402
@@ -540,6 +540,16 @@ def docx_with_header(tmp_path):
     d.sections[0].header.paragraphs[0].text = "Top secret"
     d.add_paragraph("Body text")
     p = tmp_path / "header.docx"
+    d.save(p)
+    return p
+
+
+@pytest.fixture
+def docx_with_comment(tmp_path):
+    d = python_docx.Document()
+    para = d.add_paragraph("Body text")
+    d.add_comment(para.runs, text="A note", author="Ann")
+    p = tmp_path / "comment.docx"
     d.save(p)
     return p
 
@@ -582,13 +592,23 @@ def test_status_marks_unsaved_changes(qtbot, page, tmp_path):
     qtbot.waitUntil(lambda: page.status.text() == "2 words · 7 characters · Unsaved changes")
 
 
-def test_banner_for_header(qtbot, page, docx_with_header):
-    _open(qtbot, page, docx_with_header)
-    assert page.warnings == [W_HEADERS]
+def test_banner_for_comments(qtbot, page, docx_with_comment):
+    _open(qtbot, page, docx_with_comment)
+    assert page.warnings == [W_COMMENTS]
     assert page.banner.isVisible()
-    assert page.banner_label.text() == warning_text([W_HEADERS])
+    assert page.banner_label.text() == warning_text([W_COMMENTS])
     page.banner_close.click()
     assert not page.banner.isVisible()
+
+
+def test_headers_are_kept_over_a_docx_so_no_warning(qtbot, page, docx_with_header, monkeypatch):
+    _open(qtbot, page, docx_with_header)
+    assert page.warnings == [] and not page.banner.isVisible()
+    monkeypatch.setattr(QMessageBox, "exec", lambda box: pytest.fail("no question expected"))
+    _type(page, " more")
+    _save(qtbot, page)
+    saved = python_docx.Document(str(docx_with_header))
+    assert saved.sections[0].header.paragraphs[0].text == "Top secret"
 
 
 def test_open_failure_shows_message(qtbot, page, tmp_path, monkeypatch):
@@ -620,9 +640,9 @@ def test_save_writes_back_same_format(qtbot, page, tmp_path, monkeypatch):
     assert "Unsaved" not in page.status.text()
 
 
-def test_save_with_warnings_asks(qtbot, page, docx_with_header, monkeypatch):
-    _open(qtbot, page, docx_with_header)
-    before = docx_with_header.read_bytes()
+def test_save_with_warnings_asks(qtbot, page, docx_with_comment, monkeypatch):
+    _open(qtbot, page, docx_with_comment)
+    before = docx_with_comment.read_bytes()
     asked = []
 
     def cancel(box):
@@ -632,8 +652,8 @@ def test_save_with_warnings_asks(qtbot, page, docx_with_header, monkeypatch):
     monkeypatch.setattr(QMessageBox, "exec", cancel)
     _type(page, " more")
     assert not page.save()
-    assert asked == [f"Parts of this document will be lost ({W_HEADERS}). Save anyway?"]
-    assert docx_with_header.read_bytes() == before
+    assert asked == [f"Parts of this document will be lost ({W_COMMENTS}). Save anyway?"]
+    assert docx_with_comment.read_bytes() == before
     assert page.view.document().isModified()
 
     # Answering Save writes it, and the question isn't asked again.
@@ -641,14 +661,14 @@ def test_save_with_warnings_asks(qtbot, page, docx_with_header, monkeypatch):
         QMessageBox, "exec", lambda box: asked.append(1) or QMessageBox.StandardButton.Save
     )
     _save(qtbot, page)
-    assert docx_with_header.read_bytes() != before and len(asked) == 2
+    assert docx_with_comment.read_bytes() != before and len(asked) == 2
     _type(page, " again")
     _save(qtbot, page)
     assert len(asked) == 2
 
 
-def test_save_warning_offers_save_as(qtbot, page, docx_with_header, tmp_path, monkeypatch):
-    _open(qtbot, page, docx_with_header)
+def test_save_warning_offers_save_as(qtbot, page, docx_with_comment, tmp_path, monkeypatch):
+    _open(qtbot, page, docx_with_comment)
     monkeypatch.setattr(QMessageBox, "exec", lambda box: QMessageBox.StandardButton.SaveAll)
     out = tmp_path / "copy.docx"
     monkeypatch.setattr(
@@ -725,7 +745,7 @@ def test_edits_during_save_stay_unsaved(qtbot, page, tmp_path, monkeypatch):
         qtbot.waitUntil(started.is_set, timeout=10000)
         _type(page, "z")
         release.set()
-    assert p.read_text(encoding="utf-8") == "xy\n"
+    assert p.read_text(encoding="utf-8") == "xy"  # no final line break, like the file
     assert page.view.document().isModified()
 
 
@@ -750,7 +770,7 @@ def test_back_with_changes_asks(qtbot, page, tmp_path, monkeypatch):
     assert page.maybe_leave()
     monkeypatch.setattr(QMessageBox, "exec", answer(QMessageBox.StandardButton.Save))
     assert page.maybe_leave()
-    assert p.read_text(encoding="utf-8") == "xy\n" and not page.view.document().isModified()
+    assert p.read_text(encoding="utf-8") == "xy" and not page.view.document().isModified()
 
 
 def test_drop_second_kind_of_file(qtbot, page, media):
@@ -805,7 +825,7 @@ def test_save_tool_missing_retries(qtbot, page, tmp_path, monkeypatch):
     _type(page, "y")
     assert page.save()
     qtbot.waitUntil(lambda: len(calls) == 2 and not page.busy, timeout=30000)
-    assert p.read_text(encoding="utf-8") == "xy\n"
+    assert p.read_text(encoding="utf-8") == "xy"
 
 
 def test_shortcuts(qtbot, page, tmp_path, monkeypatch):
@@ -913,7 +933,7 @@ def test_drop_during_save_opens_after(qtbot, page, tmp_path, monkeypatch, media)
     with qtbot.waitSignal(page.opened, timeout=20000):
         release.set()
     assert page.source == media / "notes.txt"
-    assert p.read_text(encoding="utf-8") == "xy\n"
+    assert p.read_text(encoding="utf-8") == "xy"
 
 
 # ---------------------------------------------------------------- main window switch
@@ -1002,9 +1022,9 @@ def test_save_with_a_usable_template_has_no_layout_notice(qtbot, page, tmp_path)
 
 
 # ===== a new, empty document (the start screen's "Document editor" tile) =====
-def test_open_empty_is_an_untitled_clean_document(qtbot, page, docx_with_header):
-    _open(qtbot, page, docx_with_header)
-    assert page.warnings == [W_HEADERS] and page.banner.isVisible()
+def test_open_empty_is_an_untitled_clean_document(qtbot, page, docx_with_comment):
+    _open(qtbot, page, docx_with_comment)
+    assert page.warnings == [W_COMMENTS] and page.banner.isVisible()
     assert page.open_empty() is True
     assert page.untitled and page.source is None and page.source_format is None
     assert page.view.toPlainText() == "" and page.view.document().blockCount() == 1

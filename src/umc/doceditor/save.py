@@ -13,8 +13,11 @@ from collections.abc import Callable
 from pathlib import Path
 from urllib.parse import quote
 
+from umc.codeedit import textfile
+from umc.codeedit.textfile import TextFile
 from umc.converters import document as docroute
 from umc.core.errors import ConversionError
+from umc.core.filemode import match_mode
 from umc.doceditor.docx_writer import write
 from umc.doceditor.md_writer import to_markdown
 from umc.doceditor.routes import convert_file
@@ -100,6 +103,25 @@ def _write_images(images: DocImages, folder: Path, prefix: str) -> None:
         target.write_bytes(data)
 
 
+def _txt_bytes(
+    text: str, found: TextFile | None, on_warning: Callable[[str], None] | None
+) -> bytes:
+    """Plain text as the opened text file was written (encoding, BOM, line endings, a missing
+    final line break); UTF-8 with "\\n" for anything else."""
+    if found is None:
+        return text.encode("utf-8")
+    if text.endswith("\n") and not found.text.endswith("\n"):
+        text = text[:-1]
+    try:
+        return textfile.encode(found, text)
+    except ValueError:
+        if on_warning is not None:
+            on_warning(
+                f"Some letters don't exist in {found.encoding}, so the text was saved as UTF-8."
+            )
+        return textfile.encode(found, text, encoding="utf-8", bom=False)
+
+
 def _build(
     content: SaveContent,
     fmt: str,
@@ -119,7 +141,7 @@ def _build(
         return out
     if fmt == "txt":
         text = content.plain_text if content.plain_text is not None else ""
-        out.write_text(text, encoding="utf-8", newline="\n")
+        out.write_bytes(_txt_bytes(text, content.text_file, on_warning))
         return out
     if fmt == "md":
         link = quote(files_name, safe="()")
@@ -171,6 +193,7 @@ def save_document(
             built = _build(content, fmt, tmp, dest.stem, cancel_event, files_name, on_warning)
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(built, saving)
+            match_mode(saving, dest)  # the old file's permissions, or the usual ones
             os.replace(saving, dest)
             if files_name and (tmp / "_pics").is_dir():
                 _swap_in(tmp / "_pics", dest.parent / files_name)

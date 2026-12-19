@@ -411,16 +411,16 @@ class DocTextView(QTextEdit):
         self.cursorPositionChanged.connect(self._leave_empty_link)
 
     def _leave_empty_link(self) -> None:
-        """Right after an empty link (its LINK_PLACEHOLDER) typed text isn't part of the link,
-        unless the cursor is inside a real link to the same address."""
+        """At the end of a link (or right after an empty link's LINK_PLACEHOLDER) typed text
+        isn't part of the link, unless the cursor is inside a link to the same address."""
         cursor = self.textCursor()
         if cursor.hasSelection():
             return
         doc = self.document()
         pos = cursor.position()
-        if pos == 0 or doc.characterAt(pos - 1) != LINK_PLACEHOLDER:
+        if pos == 0 or pos == cursor.block().position():
             return
-        fmt = cursor.charFormat()  # the placeholder's
+        fmt = cursor.charFormat()  # the character's before the cursor
         if not fmt.isAnchor():
             return
         block = cursor.block()

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import os
+
 import pymupdf
 import pytest
 
@@ -158,3 +160,46 @@ def test_usable_template_gives_no_notice(tmp_path):
     content = SaveContent(CONTENT.html, CONTENT.images, template=good)
     save_document(content, tmp_path / "a.docx", "docx", on_warning=notices.append)
     assert notices == []
+
+
+def test_txt_keeps_its_encoding_bom_and_line_endings(tmp_path):
+    p = tmp_path / "a.txt"
+    p.write_bytes("héllo\r\nwörld\r\n".encode("utf-16"))  # with a BOM
+    opened = open_document(p)
+    assert opened.text_file is not None and opened.text_file.encoding == "utf-16-le"
+    content = SaveContent(html="", images={}, plain_text="héllo\nwörld!\n")
+    content.text_file = opened.text_file
+    save_document(content, p, "txt")
+    assert p.read_bytes() == "héllo\r\nwörld!\r\n".encode("utf-16")
+
+
+def test_txt_in_windows_1252_falls_back_to_utf8_for_new_letters(tmp_path):
+    p = tmp_path / "a.txt"
+    p.write_bytes("café\r\n".encode("cp1252"))
+    opened = open_document(p)
+    assert opened.text_file.encoding == "windows-1252"
+    content = SaveContent(html="", images={}, plain_text="café\n", text_file=opened.text_file)
+    save_document(content, p, "txt")
+    assert p.read_bytes() == "café\r\n".encode("cp1252")
+    notes = []
+    content.plain_text = "café 日本\n"
+    save_document(content, p, "txt", on_warning=notes.append)
+    assert p.read_bytes() == "café 日本\r\n".encode() and "UTF-8" in notes[0]
+
+
+def test_txt_without_a_final_line_break_stays_without(tmp_path):
+    p = tmp_path / "a.txt"
+    p.write_bytes(b"one\ntwo")
+    opened = open_document(p)
+    content = SaveContent(html="", images={}, plain_text="one\ntwo\n", text_file=opened.text_file)
+    save_document(content, p, "txt")
+    assert p.read_bytes() == b"one\ntwo"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX file modes")
+def test_saving_over_a_file_keeps_its_mode(tmp_path):
+    p = tmp_path / "a.txt"
+    p.write_text("x")
+    p.chmod(0o640)
+    save_document(CONTENT, p, "txt")
+    assert p.stat().st_mode & 0o777 == 0o640

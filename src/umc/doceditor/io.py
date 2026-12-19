@@ -10,6 +10,7 @@ from pathlib import Path
 
 from markdown_it import MarkdownIt
 
+from umc.codeedit import textfile
 from umc.core.detect import detect
 from umc.core.errors import ConversionError
 from umc.doceditor.docx_reader import read
@@ -193,7 +194,14 @@ def open_document(path: Path, cancel_event: threading.Event | None = None) -> Op
             warnings.append(W_MDFORMAT)
         doc = OpenedDocument(out, images, "md", warnings, front_matter=front)
     elif ext == "txt":
-        doc = OpenedDocument(_txt_to_html(_read_limited(path)), {}, "txt")
+        try:
+            found = textfile.decode(path.read_bytes())
+        except ValueError:  # not text after all: read it as before
+            doc = OpenedDocument(_txt_to_html(_read_limited(path)), {}, "txt")
+        else:
+            if len(found.text) > MAX_CHARS:
+                raise ConversionError(TOO_LARGE)
+            doc = OpenedDocument(_txt_to_html(found.text), {}, "txt", text_file=found)
     elif ext == "html":
         source = read_text(path)
         out, images, warnings = normalise_html_report(source, base_dir=path.parent)

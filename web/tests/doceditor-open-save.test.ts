@@ -393,6 +393,20 @@ describe("saveDocument", () => {
     expect([out.name, await out.blob.text()]).toEqual(["a.txt", "T\nx\n"]);
   });
 
+  test("txt keeps the opened file's encoding, BOM, line endings and missing final break", async () => {
+    const bytes = new Uint8Array([0xff, 0xfe, ...new Uint8Array(new Uint16Array([..."hé\r\nwö"].map((c) => c.charCodeAt(0))).buffer)]);
+    const doc = await openDocument(fileOf(bytes, "a.txt"), noConvert);
+    expect(doc.textFile?.encoding).toBe("utf-16-le");
+    const out = await saveDocument({ ...base, plainText: "hé\nwö!\n", textFile: doc.textFile }, "txt", "a", noConvert);
+    const want = new Uint8Array([0xff, 0xfe, ...new Uint8Array(new Uint16Array([..."hé\r\nwö!"].map((c) => c.charCodeAt(0))).buffer)]);
+    expect(new Uint8Array(await out.blob.arrayBuffer())).toEqual(want);
+    const cp = await openDocument(fileOf(new Uint8Array([0x63, 0x61, 0x66, 0xe9, 0x0d, 0x0a]), "b.txt"), noConvert);
+    const notes: string[] = [];
+    const wide = await saveDocument({ ...base, plainText: "café 日本\n", textFile: cp.textFile }, "txt", "b", noConvert, { onWarning: (m) => notes.push(m) });
+    expect(await wide.blob.text()).toBe("café 日本\r\n");
+    expect(notes[0]).toContain("UTF-8");
+  });
+
   test("an unknown format is refused", async () => {
     await expect(saveDocument(base, "doc", "a", noConvert)).rejects.toThrow();
   });

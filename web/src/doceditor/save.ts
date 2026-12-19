@@ -5,6 +5,7 @@
  */
 
 import { zipSync } from "fflate";
+import { encode as encodeTextFile, type TextFile } from "../codeedit/textfile";
 import { writeDocx } from "./docx-write";
 import { toMarkdown } from "./md-writer";
 import type { Convert } from "./open";
@@ -114,6 +115,19 @@ function markdownText(content: SaveContent, folder: string): string {
 const blobOf = (data: Uint8Array | string, ext: string) =>
   new Blob([data as BlobPart], { type: MIME_TYPES[ext] });
 
+/** Plain text as the opened text file was written (encoding, BOM, line endings, a missing final
+ * line break); UTF-8 with "\n" for anything else (desktop save._txt_bytes). */
+function txtBytes(text: string, found: TextFile | null, onWarning?: (message: string) => void): Uint8Array | string {
+  if (found === null) return text;
+  if (text.endsWith("\n") && !found.text.endsWith("\n")) text = text.slice(0, -1);
+  try {
+    return encodeTextFile(found, text);
+  } catch {
+    onWarning?.(`Some letters don't exist in ${found.encoding}, so the text was saved as UTF-8.`);
+    return encodeTextFile(found, text, { encoding: "utf-8", bom: false });
+  }
+}
+
 export interface SaveOptions {
   /** Called with a plain-language notice for anything that saved, but not as asked. */
   onWarning?: (message: string) => void;
@@ -145,7 +159,7 @@ export async function saveDocument(
     case "html":
       return named(htmlPage(content.title || stem, withDataUris(content.html, content.images)));
     case "txt":
-      return named(content.plainText ?? "");
+      return named(txtBytes(content.plainText ?? "", content.textFile ?? null, opts.onWarning));
     case "md": {
       const folder = `${stem}_files`;
       const text = markdownText(content, folder);

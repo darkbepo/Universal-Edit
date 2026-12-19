@@ -652,6 +652,20 @@ def test_typing_after_an_empty_link_is_not_part_of_it(qtbot):
     assert v.content().html == '<p><a href="u">axb</a></p>'
 
 
+def test_typing_at_the_end_of_a_link_is_not_part_of_it(qtbot):
+    v = _code_view(qtbot, '<p>see <a href="u">ab</a></p><p>x</p>')
+    v.setFocus()
+    c = v.textCursor()
+    c.setPosition(6)  # after "b"
+    v.setTextCursor(c)
+    qtbot.keyClicks(v, " now")
+    assert v.content().html == '<p>see <a href="u">ab</a> now</p><p>x</p>'
+    c.setPosition(5)  # between "a" and "b": still inside the link
+    v.setTextCursor(c)
+    qtbot.keyClicks(v, "-")
+    assert v.content().html == '<p>see <a href="u">a-b</a> now</p><p>x</p>'
+
+
 def test_find_matches_across_an_empty_link(qtbot):
     from umc.gui.doceditor.find_bar import FindBar
 

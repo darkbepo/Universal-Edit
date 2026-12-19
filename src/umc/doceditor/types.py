@@ -4,6 +4,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from umc.codeedit.textfile import TextFile
 
 # Picture bytes by the name the HTML refers to them with ("img/1.png").
 DocImages = dict[str, bytes]
@@ -45,6 +49,7 @@ class OpenedDocument:
     warnings: list[str] = field(default_factory=list)
     front_matter: str = ""  # Markdown: the "---" block at the top, kept verbatim
     title: str = ""  # HTML: the page's <title>
+    text_file: TextFile | None = None  # TXT: its encoding, BOM and line endings, as read
 
 
 @dataclass
@@ -55,6 +60,7 @@ class SaveContent:
     front_matter: str = ""  # written back first when saving Markdown
     title: str = ""  # the <title> of a saved web page (falls back to the file name)
     template: Path | None = None  # a DOCX whose styles, page setup and headers are kept
+    text_file: TextFile | None = None  # TXT: written in the opened file's encoding / line ends
 
 
 def warning_text(warnings: list[str]) -> str:

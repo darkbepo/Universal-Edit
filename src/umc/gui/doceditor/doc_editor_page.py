@@ -25,7 +25,12 @@ from umc.core.detect import detect
 from umc.core.errors import ConversionError, ToolMissingError
 from umc.doceditor.io import open_document
 from umc.doceditor.save import save_document, save_formats
-from umc.doceditor.types import EDITABLE_DOCUMENT_EXTS, OpenedDocument, warning_text
+from umc.doceditor.types import (
+    EDITABLE_DOCUMENT_EXTS,
+    W_HEADERS,
+    OpenedDocument,
+    warning_text,
+)
 from umc.gui import theme
 from umc.gui.doceditor import formatting as fm
 from umc.gui.doceditor.find_bar import FindBar
@@ -86,6 +91,7 @@ class DocEditorPage(QWidget):
         self.untitled = False  # a new document from the start screen: no file yet
         self.source_format: str | None = None
         self.warnings: list[str] = []
+        self._text_file = None  # TXT: how the opened file was written (codeedit.textfile)
         self.saving = False
         self._opening: Path | None = None
         self._retry_path: Path | None = None
@@ -395,7 +401,10 @@ class DocEditorPage(QWidget):
         self.view.load(opened)
         self.source, self.source_format = path, opened.source_format
         self.untitled = False
-        self.warnings = list(opened.warnings)
+        # saving over a DOCX writes into it (template), so its headers and footers stay
+        keeps = {W_HEADERS} if opened.source_format == "docx" else set()
+        self.warnings = [w for w in opened.warnings if w not in keeps]
+        self._text_file = opened.text_file
         self._save_target, self._warned = None, False
         self.banner_label.setText(warning_text(self.warnings))
         self.banner.setVisible(bool(self.warnings))
@@ -532,6 +541,8 @@ class DocEditorPage(QWidget):
         content = self.view.content()
         if self.source_format == "docx":  # keep the original's styles, page setup, headers
             content.template = self.source
+        if self.source_format == "txt":  # its encoding, BOM and line endings
+            content.text_file = self._text_file
         self._save_revision = self.view.document().revision()
         self._saving_target = (path, fmt)
         self.saving = True
