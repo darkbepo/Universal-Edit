@@ -108,3 +108,46 @@ def test_bundled_english_is_copied_without_download(tmp_path, monkeypatch):
     monkeypatch.setattr(installer, "download", lambda *a, **k: pytest.fail("downloaded"))
     folder = tessdata.ensure(["eng"], lambda f, m: None, threading.Event())
     assert (tmp_path / "tessdata" / "eng.traineddata").is_file() and folder
+
+
+@pytest.mark.parametrize("mode", ["L", "1", "LA", "I;16"])
+def test_grey_and_one_bit_scans_are_read(scan, tmp_path, mode):
+    from PIL import Image
+
+    img = Image.open(scan).convert("L")
+    if mode == "I;16":
+        import numpy as np
+
+        img = Image.fromarray(np.asarray(img).astype(np.uint16) * 257)
+    else:
+        img = img.convert(mode)
+    src = tmp_path / f"scan_{mode.replace(';', '')}.png"
+    img.save(src, dpi=(300, 300))
+    [out] = convert([src], "ocr:txt", tmp_path / "out")
+    assert SCAN_TEXT[0] in _words(out.read_text(encoding="utf-8"))
+
+
+def test_every_tiff_page_is_read(tmp_path):
+    from PIL import Image
+
+    a = write_test_scan(tmp_path / "a.png", ("First page here",))
+    b = write_test_scan(tmp_path / "b.png", ("Second page here",))
+    src = tmp_path / "pages.tif"
+    Image.open(a).save(src, save_all=True, append_images=[Image.open(b)], dpi=(300, 300))
+    [out] = convert([src], "ocr:pdf", tmp_path / "out")
+    with pymupdf.open(out) as doc:
+        assert doc.page_count == 2
+        assert "First page" in _words(doc[0].get_text())
+        assert "Second page" in _words(doc[1].get_text())
+
+
+def test_exif_rotated_photo_is_read_upright(scan, tmp_path):
+    from PIL import Image
+
+    img = Image.open(scan).rotate(90, expand=True)  # stored sideways …
+    exif = Image.Exif()
+    exif[0x0112] = 6  # … with "turn 90° clockwise to view"
+    src = tmp_path / "photo.jpg"
+    img.save(src, exif=exif.tobytes(), quality=95, dpi=(300, 300))
+    [out] = convert([src], "ocr:txt", tmp_path / "out")
+    assert SCAN_TEXT[0] in _words(out.read_text(encoding="utf-8"))

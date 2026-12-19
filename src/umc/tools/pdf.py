@@ -310,12 +310,13 @@ def ocr_add_image(out: pymupdf.Document, img, language: str, tessdata: str) -> N
 
     dpi = img.info.get("dpi", (0, 0))[0] or 0
     dpi = round(dpi) if dpi >= 72 else 300
-    img = img.convert("L") if img.mode in ("1", "L", "LA", "I;16") else img.convert("RGB")
+    # Always RGB: pdfocr finds no text in a csGRAY pixmap. The caller hands an 8-bit, upright
+    # picture (converters/ocr.py: to_8bit, exif_transpose, one call per TIFF page).
+    img = img.convert("RGB")
     if min(img.size) < 1000:  # small text recognises far better when upscaled
         img = img.resize((img.width * 2, img.height * 2), Image.Resampling.LANCZOS)
         dpi *= 2
-    cs = pymupdf.csGRAY if img.mode == "L" else pymupdf.csRGB
-    pix = pymupdf.Pixmap(cs, img.width, img.height, img.tobytes(), False)
+    pix = pymupdf.Pixmap(pymupdf.csRGB, img.width, img.height, img.tobytes(), False)
     pix.set_dpi(dpi, dpi)
     _ocr_pixmap(out, pix, language, tessdata)
 

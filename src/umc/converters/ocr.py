@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from umc.converters.base import Converter
-from umc.converters.imaging import open_image
+from umc.converters.imaging import flatten, open_image
 from umc.core.detect import DetectedFile, MediaFamily
 from umc.core.job import ConversionJob, unique_path
 from umc.core.options import opt
@@ -111,7 +111,9 @@ class _OcrConverter(Converter):
                             out, f.path, pages, lang, folder, o.dpi, o.skip_text_pages, on_page
                         )
                     else:
-                        pdf.ocr_add_image(out, open_image(f.path), lang, folder)
+                        for page in _pages(open_image(f.path)):
+                            job.check_cancelled()
+                            pdf.ocr_add_image(out, page, lang, folder)
                     done += 1
                 first = group[0].path
                 stem = f"{first.stem} + {len(group) - 1} more" if len(group) > 1 else first.stem
@@ -141,3 +143,18 @@ class PdfOcrConverter(_OcrConverter):
 
     def _accepts(self, files):
         return all(f.ext == "pdf" for f in files)
+
+
+def _pages(img):
+    """Every page of a picture (multi-page TIFF scans), upright (EXIF orientation),
+    8-bit RGB on white (16-bit scans and transparency would read as white or black)."""
+    from PIL import ImageOps, ImageSequence
+
+    dpi = img.info.get("dpi")
+    # Only TIFF frames are pages: a GIF's are animation, an icon's are sizes.
+    frames = ImageSequence.Iterator(img) if img.format == "TIFF" else [img]
+    for frame in frames:
+        page = flatten(ImageOps.exif_transpose(frame), "#ffffff")
+        if dpi and "dpi" not in page.info:
+            page.info["dpi"] = dpi
+        yield page
