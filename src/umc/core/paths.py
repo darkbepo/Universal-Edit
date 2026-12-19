@@ -6,6 +6,7 @@ import contextlib
 import functools
 import os
 import sys
+import tempfile
 from pathlib import Path
 
 APP_DIR_NAME = "UniversalEdit"
@@ -85,3 +86,54 @@ def find_in_tools(subdir: str, exe_name: str) -> str | None:
         if candidate.is_file():
             return str(candidate)
     return None
+
+
+# The temp folder before use_disk_temp moved it (cleanup still sweeps it), or None.
+SYSTEM_TEMP: list[Path] = []
+
+
+def _mount_type(path: Path, mounts: Path) -> str | None:
+    """File-system type of the mount holding ``path`` (from a /proc/mounts style file)."""
+    best, kind = "", None
+    try:
+        lines = mounts.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return None
+    target = str(path)
+    for line in lines:
+        parts = line.split()
+        if len(parts) < 3:
+            continue
+        point = parts[1].replace("\\040", " ")
+        inside = target == point or target.startswith(point.rstrip("/") + "/")
+        if inside and len(point) >= len(best):
+            best, kind = point, parts[2]
+    return kind
+
+
+def use_disk_temp(
+    mounts: Path = Path("/proc/mounts"), env: dict[str, str] | None = None
+) -> Path | None:
+    """Linux: when the temp folder is in RAM (tmpfs, Ubuntu 26.04's /tmp) and the user didn't
+    choose one (TMPDIR), put the app's temporary work under ``~/.cache/UniversalEdit/tmp``
+    instead, so big video intermediates or downloads can't fill the memory. Only this process's
+    ``tempfile`` is changed (programs it starts keep theirs: a snap can't see ~/.cache).
+    Returns the new folder, or None when nothing changed."""
+    env = os.environ if env is None else env
+    if not sys.platform.startswith("linux") or any(env.get(v) for v in ("TMPDIR", "TEMP", "TMP")):
+        return None
+    current = Path(tempfile.gettempdir()).resolve()
+    if _mount_type(current, mounts) != "tmpfs":
+        return None
+    cache = Path(env.get("XDG_CACHE_HOME") or Path(env.get("HOME") or Path.home()) / ".cache")
+    target = cache / APP_DIR_NAME / "tmp"
+    try:
+        target.mkdir(parents=True, exist_ok=True, mode=0o700)
+        target.chmod(0o700)
+    except OSError:
+        return None
+    if _mount_type(target.resolve(), mounts) == "tmpfs":
+        return None  # the cache is in RAM too: nothing gained
+    SYSTEM_TEMP[:] = [current]
+    tempfile.tempdir = str(target)
+    return target

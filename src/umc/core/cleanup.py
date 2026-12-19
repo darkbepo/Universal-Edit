@@ -10,6 +10,7 @@ from __future__ import annotations
 import contextlib
 import logging
 import shutil
+import sys
 import tempfile
 import time
 from pathlib import Path
@@ -50,6 +51,25 @@ def _remove(path: Path) -> int:
         return 0
 
 
+def temp_dirs() -> list[Path]:
+    """Every folder the app's ``umc-*`` temp folders may be in: the temp folder in use, the
+    system's one if :func:`umc.core.paths.use_disk_temp` moved away from it, and the folders a
+    snap / flatpak LibreOffice or Calibre works in (``umc.tools.sandbox``)."""
+    from umc.core import paths
+
+    dirs = [Path(tempfile.gettempdir()), *paths.SYSTEM_TEMP]
+    if sys.platform.startswith("linux"):
+        home = Path.home()
+        dirs.append(home / "snap" / "libreoffice" / "common")
+        for app in ("org.libreoffice.LibreOffice", "com.calibre_ebook.calibre"):
+            dirs.append(home / ".var" / "app" / app / "cache")
+    unique: list[Path] = []
+    for d in dirs:
+        if d not in unique:
+            unique.append(d)
+    return unique
+
+
 def sweep_leftovers(
     temp_dir: Path | None = None, tools: Path | None = None, now: float | None = None
 ) -> int:
@@ -58,10 +78,10 @@ def sweep_leftovers(
     Returns the number of bytes freed.
     """
     now = time.time() if now is None else now
-    temp_dir = Path(tempfile.gettempdir()) if temp_dir is None else temp_dir
     candidates: list[tuple[Path, float]] = []
-    if temp_dir.is_dir():
-        candidates += [(p, TEMP_MAX_AGE) for p in temp_dir.glob("umc-*")]
+    for folder in temp_dirs() if temp_dir is None else [temp_dir]:
+        if folder.is_dir():
+            candidates += [(p, TEMP_MAX_AGE) for p in folder.glob("umc-*")]
     if tools is not None and tools.is_dir():
         candidates += [(p, LOG_MAX_AGE) for p in tools.glob("*-unpack.log")]
         candidates += [(p, LOG_MAX_AGE) for p in tools.glob("*-install.log")]

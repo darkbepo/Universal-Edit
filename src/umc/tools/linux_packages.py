@@ -12,7 +12,8 @@ import sys
 from pathlib import Path
 
 # Tool name (as raised in ToolMissingError) → Debian / Ubuntu packages that provide it.
-# LibreDWG isn't packaged by Ubuntu, so it has no entry (the dialog offers the download).
+# LibreDWG isn't packaged by Ubuntu (none up to 26.04 "resolute", checked Dec 2026), so it has
+# no entry (the dialog offers the download).
 APT_PACKAGES: dict[str, tuple[str, ...]] = {
     "LibreOffice": ("libreoffice",),
     "Pandoc": ("pandoc",),
