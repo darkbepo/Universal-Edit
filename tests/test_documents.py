@@ -143,3 +143,21 @@ def test_csv_env_keeps_file_names_utf8(monkeypatch):
     monkeypatch.setenv("LC_ALL", "da_DK.UTF-8")
     env = libreoffice.csv_env()
     assert "LC_ALL" not in env and env["LC_CTYPE"] == "C.UTF-8"
+
+
+@pytest.mark.parametrize("multi", [False, True])
+def test_a_failed_page_render_leaves_nothing_behind(media, tmp_path, monkeypatch, multi):
+    from umc.core.errors import ConversionError
+    from umc.tools import pdf
+
+    real = pdf.render_pages
+
+    def broken(*args, **kwargs):
+        gen = real(*args, **kwargs)
+        yield next(gen)
+        raise ConversionError("page 2 is broken")
+
+    monkeypatch.setattr(pdf, "render_pages", broken)
+    with pytest.raises(ConversionError, match="broken"):
+        convert([media / "three.pdf"], "pages:tiff", tmp_path, dpi=40, multipage_tiff=multi)
+    assert not [p for p in tmp_path.iterdir() if p.name.startswith("three")]

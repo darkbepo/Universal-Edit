@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shutil
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -99,17 +100,26 @@ class DocumentToImagesConverter(Converter):
         else:
             dest = unique_path(job.output_dir_for(f.path), f"{f.path.stem}_pages", "")
             dest.mkdir(parents=True)
-        for k, (page_no, img) in enumerate(pdf.render_pages(src, pages, o.dpi, alpha, o.grayscale)):
-            job.check_cancelled()
-            job.report((i + (k + 1) / len(pages)) / n, f"Rendering page {page_no + 1} of {f.name}")
-            if ext == "jpg" or (ext == "bmp" and img.mode == "RGBA"):
-                img = flatten(img, "#ffffff") if img.mode != "L" else img
-            if multi:
-                rendered.append(img)
-            else:
-                img.save(
-                    dest / f"{f.path.stem}_page{page_no + 1:0{width}d}.{ext}", pil_format, **kw
+        try:
+            pages_iter = pdf.render_pages(src, pages, o.dpi, alpha, o.grayscale)
+            for k, (page_no, img) in enumerate(pages_iter):
+                job.check_cancelled()
+                job.report(
+                    (i + (k + 1) / len(pages)) / n, f"Rendering page {page_no + 1} of {f.name}"
                 )
-        if multi and rendered:
-            rendered[0].save(dest, "TIFF", save_all=True, append_images=rendered[1:], **kw)
+                if ext == "jpg" or (ext == "bmp" and img.mode == "RGBA"):
+                    img = flatten(img, "#ffffff") if img.mode != "L" else img
+                if multi:
+                    rendered.append(img)
+                else:
+                    name = f"{f.path.stem}_page{page_no + 1:0{width}d}.{ext}"
+                    img.save(dest / name, pil_format, **kw)
+            if multi and rendered:
+                rendered[0].save(dest, "TIFF", save_all=True, append_images=rendered[1:], **kw)
+        except BaseException:  # failed or cancelled: no half-written folder / file left
+            if dest.is_dir():
+                shutil.rmtree(dest, ignore_errors=True)
+            else:
+                dest.unlink(missing_ok=True)
+            raise
         return dest
