@@ -187,7 +187,10 @@ class PinchZoom(QObject):
         widget.installEventFilter(self)
 
     def eventFilter(self, obj, event) -> bool:  # noqa: N802
-        if obj is self.widget and event.type() == QEvent.Type.Gesture:
+        # While a window is torn down Qt can call in through a fresh wrapper without our
+        # attributes (seen in a video-editor test): nothing to do then.
+        widget = getattr(self, "widget", None)
+        if widget is not None and obj is widget and event.type() == QEvent.Type.Gesture:
             g = event.gesture(Qt.GestureType.PinchGesture)
             if isinstance(g, QPinchGesture):
                 self.handle(g.state(), g.scaleFactor(), g.centerPoint())
