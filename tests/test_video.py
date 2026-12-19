@@ -143,3 +143,10 @@ def test_target_size_counts_copied_audio_at_its_own_bitrate(media, tmp_path, mon
         preset="ultrafast",
     )  # fmt: skip
     assert seen == [source_kbps]
+
+
+def test_frame_names_with_a_percent_sign(media, tmp_path):
+    [folder] = convert(
+        [media / "clip.mp4"], "frames:png", tmp_path, frames_per_30=1, name_pattern="100% {n}"
+    )
+    assert sorted(p.name for p in folder.iterdir()) == ["100% 1.png", "100% 2.png"]

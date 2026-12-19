@@ -78,6 +78,10 @@ def test_ffmpeg_pattern():
     assert ffmpeg_pattern("{name}_{n:05d}", "clip") == "clip_%05d"
     assert ffmpeg_pattern("frame", "clip") == "frame_%05d"
     assert ffmpeg_pattern("{name}-{n}", "50%") == "50%%-%d"
+    assert ffmpeg_pattern("{name} 100%_{n:03d}", "clip") == "clip 100%%_%03d"
+    for bad in ("shots/{n}", "a\\{n}", "x:{n}", "{n}?"):
+        with pytest.raises(ConversionError, match="File names can't contain"):
+            ffmpeg_pattern(bad, "clip")
 
 
 def test_document_route_planning():

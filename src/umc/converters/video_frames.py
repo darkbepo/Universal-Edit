@@ -76,11 +76,23 @@ def select_expr(per_30: int) -> str:
     return f"select='eq(floor(({m}+1)*{per_30}/30)-floor({m}*{per_30}/30)\\,1)'"
 
 
+_NOT_IN_NAMES = '/\\:*?"<>|'
+
+
 def ffmpeg_pattern(pattern: str, stem: str) -> str:
-    """Turn ``"{name}_{n:05d}"`` into an FFmpeg image2 pattern (``stem_%05d``)."""
-    safe_stem = stem.replace("%", "%%")
-    out = pattern.replace("{name}", safe_stem)
+    """Turn ``"{name}_{n:05d}"`` into an FFmpeg image2 pattern (``stem_%05d``). A ``%`` typed
+    in the pattern is kept as a ``%``; folder separators and characters Windows refuses in file
+    names are refused in plain words."""
     import re
+
+    bad = sorted(set(re.sub(r"\{name\}|\{n(?::0?\d+d)?\}", "", pattern)) & set(_NOT_IN_NAMES))
+    if bad or any(ord(ch) < 32 for ch in pattern):
+        shown = " ".join(bad) if bad else "control characters"
+        raise ConversionError(
+            f"File names can't contain {shown}. Change “File names” in Settings"
+            " (e.g. {name}_{n:05d})."
+        )
+    out = pattern.replace("%", "%%").replace("{name}", stem.replace("%", "%%"))
 
     m = re.search(r"\{n(?::0?(\d+)d)?\}", out)
     if not m:
