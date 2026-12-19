@@ -29,6 +29,33 @@ AUDIO_TARGETS = {
 LOSSY_EXTS = ("mp3", "m4a", "ogg", "opus", "wma", "ac3")
 # Option targets: video → audio ids ("audio:mp3") and audio → audio ids ("mp3").
 LOSSY = tuple(f"audio:{k}" for k in LOSSY_EXTS) + LOSSY_EXTS
+# Sample rates an encoder takes, where it doesn't take every rate (FFmpeg refuses the others
+# when -ar asks for one). Opus works at 48 kHz inside, so other rates become 48 kHz.
+ALLOWED_RATES = {
+    "opus": (8000, 12000, 16000, 24000, 48000),
+    "mp3": (8000, 11025, 12000, 16000, 22050, 24000, 32000, 44100, 48000),
+    "ac3": (32000, 44100, 48000),
+}
+
+
+def output_rate(ext: str, chosen: object, source_rate: int, *, normalize: bool) -> int | None:
+    """The ``-ar`` to pass, or None to let FFmpeg keep the source's rate.
+
+    loudnorm works at 192 kHz and hands that on, so normalising pins the source's rate
+    (48 kHz when unknown). A rate the encoder can't take is moved to one it can.
+    """
+    if chosen != "original":
+        rate = int(chosen)  # type: ignore[call-overload]
+    elif normalize:
+        rate = source_rate or 48000
+    else:
+        return None
+    allowed = ALLOWED_RATES.get(ext)
+    if allowed and rate not in allowed:
+        if ext == "opus":
+            return 48000
+        rate = next((r for r in allowed if r >= rate), allowed[-1])
+    return rate
 
 
 @dataclass
@@ -97,8 +124,9 @@ class _AudioConverter(Converter):
                 if o.target_size_mb > 0:
                     kbps = sizing.audio_kbps_for(o.target_size_mb, duration)
                 args += ["-b:a", f"{kbps}k"]
-            if o.sample_rate != "original":
-                args += ["-ar", str(o.sample_rate)]
+            rate = output_rate(ext, o.sample_rate, info.sample_rate, normalize=o.normalize)
+            if rate is not None:
+                args += ["-ar", str(rate)]
             if o.channels != "original":
                 args += ["-ac", str(o.channels)]
             af = []

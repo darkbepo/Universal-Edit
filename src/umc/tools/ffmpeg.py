@@ -50,6 +50,7 @@ class MediaInfo:
     fps: float = 0.0
     frame_count: int = 0
     rotation: int = 0  # display rotation in degrees (0, 90, 180, 270), from the container
+    sample_rate: int = 0  # of the first audio stream (0 if unknown / none)
 
 
 def _parse_rate(rate: str | None) -> float:
@@ -59,6 +60,13 @@ def _parse_rate(rate: str | None) -> float:
         num, den = rate.split("/", 1)
         return float(num) / float(den) if float(den) else 0.0
     return float(rate)
+
+
+def _int(value: object) -> int:
+    try:
+        return int(value or 0)  # type: ignore[call-overload]
+    except (TypeError, ValueError):
+        return 0
 
 
 def _rotation(stream: dict | None) -> int:
@@ -127,6 +135,7 @@ def probe(path: Path) -> MediaInfo:
         fps=fps,
         frame_count=frames,
         rotation=_rotation(video),
+        sample_rate=_int((audio or {}).get("sample_rate")),
     )
 
 
@@ -193,18 +202,26 @@ def all_have(paths: Sequence[Path], has: Callable[[StreamSummary], bool]) -> boo
     return True
 
 
-@cache
 def encoders() -> frozenset[str]:
+    """The encoders this FFmpeg has. Raises :class:`ToolMissingError` when FFmpeg is missing (so
+    the GUI offers to install it); a failure is never remembered — the next call tries again."""
     try:
-        out = subprocess.run(
-            [ffmpeg_path(), "-hide_banner", "-encoders"],
-            capture_output=True,
-            text=True,
-            timeout=30,
-            creationflags=process._creationflags(),
-        ).stdout
-    except (subprocess.SubprocessError, ToolMissingError):
+        return _read_encoders()
+    except (subprocess.SubprocessError, OSError):
+        log.warning("couldn't list FFmpeg's encoders", exc_info=True)
         return frozenset()
+
+
+@cache
+def _read_encoders() -> frozenset[str]:
+    # functools.cache keeps only results: an exception (FFmpeg missing / broken) isn't cached.
+    out = subprocess.run(
+        [ffmpeg_path(), "-hide_banner", "-encoders"],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        creationflags=process._creationflags(),
+    ).stdout
     names = set()
     started = False
     for line in out.splitlines():
@@ -215,6 +232,9 @@ def encoders() -> frozenset[str]:
         if started and len(parts) >= 2:
             names.add(parts[1])
     return frozenset(names)
+
+
+encoders.cache_clear = _read_encoders.cache_clear  # type: ignore[attr-defined]
 
 
 @cache

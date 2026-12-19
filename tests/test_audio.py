@@ -78,3 +78,48 @@ def test_audio_settings(media, tmp_path):
         text=True,
     ).stdout
     assert meta.strip() == "22050,1"
+
+
+def test_normalise_keeps_the_source_sample_rate(media, tmp_path):
+    from umc.tools.ffmpeg import probe
+
+    # loudnorm resamples to 192 kHz inside; the output must come back at the source's rate.
+    assert probe(media / "tone.wav").sample_rate == 44100
+    [flac] = convert([media / "tone.wav"], "flac", tmp_path, normalize=True)
+    assert probe(flac).sample_rate == 44100
+
+
+def test_normalise_to_opus_uses_48k(media, tmp_path):
+    from umc.tools.ffmpeg import probe
+
+    [out] = convert([media / "tone.wav"], "opus", tmp_path, normalize=True)
+    assert probe(out).sample_rate == 48000
+
+
+@pytest.mark.parametrize("rate", [22050, 44100])
+def test_opus_never_gets_a_rate_it_cant_take(media, tmp_path, rate):
+    from umc.tools.ffmpeg import probe
+
+    [out] = convert([media / "tone.wav"], "opus", tmp_path, sample_rate=rate)
+    info = probe(out)
+    assert info.has_audio and info.sample_rate == 48000
+
+
+def test_mp3_at_96k_is_lowered_to_a_rate_it_can_take(media, tmp_path):
+    from umc.tools.ffmpeg import probe
+
+    [out] = convert([media / "tone.wav"], "mp3", tmp_path, sample_rate=96000)
+    assert probe(out).sample_rate == 48000
+
+
+def test_output_rate_rules():
+    from umc.converters.audio import output_rate
+
+    assert output_rate("flac", "original", 44100, normalize=False) is None
+    assert output_rate("flac", "original", 44100, normalize=True) == 44100
+    assert output_rate("flac", "original", 0, normalize=True) == 48000
+    assert output_rate("opus", 22050, 44100, normalize=False) == 48000
+    assert output_rate("opus", 16000, 44100, normalize=False) == 16000
+    assert output_rate("opus", "original", 44100, normalize=True) == 48000
+    assert output_rate("ac3", 22050, 44100, normalize=False) == 32000
+    assert output_rate("mp3", 96000, 44100, normalize=False) == 48000
