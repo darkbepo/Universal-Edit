@@ -9,6 +9,13 @@ from PIL import Image, ImageColor, ImageOps
 
 from umc.core.errors import ConversionError
 
+# Pillow warns above MAX_IMAGE_PIXELS and refuses above twice it ("decompression bomb"). Its
+# default (89 MP → refused above 179 MP) turned away pictures the image editor accepts
+# (``editor.document.MAX_PIXELS``, 250 MP): refuse only above 500 MP.
+OPEN_MAX_PIXELS = 250_000_000
+Image.MAX_IMAGE_PIXELS = OPEN_MAX_PIXELS
+TOO_LARGE = "“{name}” is too large to open (more than {mp} million pixels)."
+
 
 @cache
 def _register_plugins() -> None:
@@ -69,8 +76,15 @@ def open_image(path: Path) -> Image.Image:
         img = Image.open(path)
         img.load()
         return img
+    except Image.DecompressionBombError as exc:
+        raise _too_large(path) from exc
     except Exception as exc:
         raise ConversionError(f"Couldn't open “{path.name}” as an image.") from exc
+
+
+def _too_large(path: Path) -> ConversionError:
+    mp = 2 * (Image.MAX_IMAGE_PIXELS or OPEN_MAX_PIXELS) // 1_000_000
+    return ConversionError(TOO_LARGE.format(name=path.name, mp=f"{mp:,}".replace(",", " ")))
 
 
 def open_image_lazy(path: Path) -> Image.Image:
@@ -80,6 +94,8 @@ def open_image_lazy(path: Path) -> Image.Image:
         return open_image(path)
     try:
         return Image.open(path)
+    except Image.DecompressionBombError as exc:
+        raise _too_large(path) from exc
     except Exception as exc:
         raise ConversionError(f"Couldn't open “{path.name}” as an image.") from exc
 
@@ -96,8 +112,42 @@ def parse_color(value: str, default: str = "#ffffff") -> tuple[int, int, int]:
         return ImageColor.getrgb(default)[:3]
 
 
+DEEP_MODES = ("I", "F", "I;16", "I;16L", "I;16B", "I;16N", "I;16S")
+
+
+def to_8bit(img: Image.Image) -> Image.Image:
+    """A 16-bit / 32-bit integer / float grey picture as 8-bit "L" (anything else as it is).
+
+    Pillow's own ``convert`` clips those to 0…255, so a 16-bit scan or photo turned white.
+    I;16 is divided by 256; "I" and "F" pictures are kept when they already lie in 0…255, a
+    0…65535 "I" counts as 16-bit, a 0…1 float is multiplied by 255, anything else is spread
+    over its own range."""
+    if img.mode not in DEEP_MODES:
+        return img
+    import numpy as np
+
+    a = np.asarray(img).astype(np.float64)
+    lo, hi = (float(a.min()), float(a.max())) if a.size else (0.0, 0.0)
+    if img.mode.startswith("I;16"):
+        a = a / 256
+    elif img.mode == "F" and lo >= 0 and hi <= 1:
+        a = a * 255
+    elif lo >= 0 and hi <= 255:
+        pass
+    elif img.mode == "I" and lo >= 0 and hi <= 65535:
+        a = a / 256
+    elif hi > lo:
+        a = (a - lo) * (255 / (hi - lo))
+    else:
+        a = np.zeros_like(a)
+    out = Image.fromarray(np.clip(np.rint(a), 0, 255).astype(np.uint8), "L")
+    out.info = dict(img.info)
+    return out
+
+
 def flatten(img: Image.Image, background: str) -> Image.Image:
     """Composite transparency onto a solid background and return an RGB image."""
+    img = to_8bit(img)
     if img.mode in ("RGBA", "LA", "PA") or (img.mode == "P" and "transparency" in img.info):
         rgba = img.convert("RGBA")
         bg = Image.new("RGB", rgba.size, parse_color(background))

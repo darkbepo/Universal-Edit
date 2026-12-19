@@ -9,7 +9,7 @@ from pathlib import Path
 from PIL import Image, ImageOps, ImageSequence
 
 from umc.converters.base import Converter
-from umc.converters.imaging import can_save, flatten, open_image, parse_color
+from umc.converters.imaging import can_save, flatten, open_image, parse_color, to_8bit
 from umc.core.detect import DetectedFile, MediaFamily
 from umc.core.errors import ConversionError
 from umc.core.job import ConversionJob, unique_path
@@ -34,6 +34,11 @@ LOSSY = ("jpg", "webp", "avif", "heic")
 NO_ALPHA = {"jpg", "bmp"}
 ANIMATED = {"gif", "webp", "png", "tiff", "avif"}
 METADATA = {"jpg", "webp", "png", "tiff", "avif", "heic"}
+# What "Keep metadata" off removes from a picture's info before saving.
+STRIPPED_INFO = ("exif", "icc_profile", "xmp", "XML:com.adobe.xmp")
+SUB_IFDS = (0x8769, 0x8825, 0xA005)  # EXIF, GPS and interoperability sub-directories
+# Targets that store 16-bit / float grey pictures as they are; the rest get 8 bits (to_8bit).
+DEEP = {"png": ("I;16",), "tiff": ("I;16", "I", "F")}
 
 RESIZE_CHOICES = [
     ("none", "Original size"),
@@ -139,6 +144,8 @@ def _process_frame(img: Image.Image, o: ImageOptions, target: str) -> Image.Imag
     elif o.resize == "exact":
         img = img.resize((o.width, o.height), Image.Resampling.LANCZOS)
 
+    if img.mode not in DEEP.get(target, ()) or o.grayscale:
+        img = to_8bit(img)  # Pillow's convert would clip a 16-bit picture to white
     if o.grayscale:
         img = img.convert("LA" if "A" in img.getbands() else "L")
 
@@ -146,7 +153,7 @@ def _process_frame(img: Image.Image, o: ImageOptions, target: str) -> Image.Imag
         img = flatten(img, o.background)
         if o.grayscale:
             img = img.convert("L")
-    elif img.mode not in ("RGB", "RGBA", "L", "LA", "P", "1", "I;16") or img.mode == "CMYK":
+    elif img.mode not in ("RGB", "RGBA", "L", "LA", "P", "1", *DEEP.get(target, ())):
         img = img.convert("RGBA" if "A" in img.getbands() else "RGB")
     if target in ("heic", "avif", "qoi") and img.mode not in ("RGB", "RGBA"):
         # These encoders only take RGB(A). Palette images (GIF/PNG-8) keep their transparency.
@@ -243,24 +250,34 @@ class ImageConverter(Converter):
 
     def _convert_one(self, src: Path, job, o: ImageOptions, target: str, pil_format: str) -> Path:
         img = open_image(src)
-        exif = None
-        if o.keep_metadata and target in METADATA:
-            exif_obj = img.getexif()
-            if o.auto_rotate and 0x0112 in exif_obj:
-                exif_obj[0x0112] = 1  # we apply the rotation, so reset the tag
-            exif = exif_obj.tobytes() if len(exif_obj) else None
-
         animated = (
             o.keep_animation
             and target in ANIMATED
             and getattr(img, "n_frames", 1) > 1
             and src.suffix.lower() in (".gif", ".webp", ".png", ".apng", ".tiff", ".tif", ".avif")
         )
+        exif = None
+        if o.keep_metadata and target in METADATA:
+            src_exif = img.getexif()
+            if len(src_exif):
+                # A copy: changing img's own (cached) EXIF would hide the orientation from
+                # exif_transpose below, so the photo stayed sideways.
+                copy = Image.Exif()
+                copy.load(src_exif.tobytes())
+                if o.auto_rotate and not animated and 0x0112 in copy:
+                    copy[0x0112] = 1  # we apply the rotation, so reset the tag
+                if target == "tiff" and o.tiff_compression != "none":
+                    # libtiff (used for compressed TIFF) can't write EXIF / GPS / interop
+                    # sub-directories and refuses the whole save: keep the main tags only.
+                    for pointer in SUB_IFDS:
+                        copy.pop(pointer, None)
+                exif = copy.tobytes()
+
         if animated:
             frames, durations = [], []
             for frame in ImageSequence.Iterator(img):
                 durations.append(frame.info.get("duration", img.info.get("duration", 100)))
-                fr = frame.convert("RGBA")
+                fr = to_8bit(frame).convert("RGBA")
                 frames.append(_process_frame(fr, o, target))
         else:
             base = ImageOps.exif_transpose(img) if o.auto_rotate else img
@@ -270,6 +287,14 @@ class ImageConverter(Converter):
         kw = _save_kwargs(o, target, img)
         if exif:
             kw["exif"] = exif
+        if not (o.keep_metadata and target in METADATA):
+            # Some encoders (PNG / TIFF / AVIF profile, pillow-heif's EXIF / XMP) fall back to
+            # the picture's own info when nothing is passed: take it away.
+            for frame in frames:
+                for key in STRIPPED_INFO:
+                    frame.info.pop(key, None)
+            if target == "heic":  # pillow-heif also asks the picture's getexif()
+                kw.update(exif=None, xmp=None)
         if animated:
             kw.update(
                 save_all=True,
