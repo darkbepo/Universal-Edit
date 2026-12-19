@@ -1,6 +1,6 @@
 # 017: Fix what works badly on beslintu (Ubuntu 26.04, GNOME 50 Wayland, Danish)
 
-Status: in-progress
+Status: ready-for-agent
 Blocked by: None
 Milestone: M8
 Goals: G3, G4
