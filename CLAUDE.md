@@ -214,6 +214,22 @@ See `web/README.md` for commands and deployment.
 - **Language:** Python 3.11+
 - **GUI:** PySide6-Essentials (Qt 6) + PySide6-Addons (only Qt Multimedia, for the viewer and the video editor's sound) — Fusion style + `gui/style.qss` with `@token` colours filled from `gui/theme.py`
 - **Images:** Pillow (+ `pillow-heif` for HEIC; AVIF is native in Pillow ≥ 11.3)
+  - Never change `img.getexif()` in place before `ImageOps.exif_transpose(img)` (it reads the
+    same cached object: the photo stayed sideways) — edit a copy (`Image.Exif().load(…tobytes())`).
+  - Pillow's `convert` clips 16-bit / I / F pictures to white: go through `imaging.to_8bit`
+    (`flatten` does); only PNG (I;16) and TIFF (I;16 / I / F) targets keep them deep.
+  - "Keep metadata" off must also pop `exif` / `icc_profile` / `xmp` from the frames' `info`
+    (PNG / TIFF / AVIF / pillow-heif fall back to it) and pass HEIC `exif=None, xmp=None`.
+  - Compressed TIFF (libtiff) can't write EXIF / GPS sub-IFDs and refuses the save: `SUB_IFDS`
+    are dropped there.
+  - `imaging.OPEN_MAX_PIXELS` (250 MP) sets Pillow's bomb limit (refused above 500 MP, with
+    `imaging.TOO_LARGE`), so everything the image editor accepts opens.
+  - OCR: `tools/pdf.ocr_add_image` always makes an RGB pixmap (pdfocr reads nothing from
+    csGRAY); `converters/ocr._pages` turns pages upright, 8-bit, and yields every TIFF page.
+  - Image editor: `Document.icc_profile` / `exif` (first photo, orientation 1) go into the temp
+    PNG `editor/save.py` hands the converter; `open_files(…, notes)` / `load_layers(…, Opened)`
+    report "only the first frame / page" for GIF / WebP / APNG / AVIF / TIFF (the page shows it
+    in the status line). The web editor doesn't keep metadata yet.
 - **Video / GIF / slideshow / audio:** FFmpeg (bundled binary, invoked via `subprocess`; progress parsed from `-progress pipe:1`)
 - **PDF:** PyMuPDF (`pymupdf`) for PDF → images/text, page ranges, EPUB/XPS → PDF, and future splitting.
   All PyMuPDF use is isolated in `tools/pdf.py` (it is AGPL — see Licensing).
