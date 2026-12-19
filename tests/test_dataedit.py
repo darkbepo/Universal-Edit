@@ -297,3 +297,35 @@ def test_export_values(case) -> None:
     data = make_zip(case["parts"]) if "parts" in case else case["text"].encode()
     opened = io.open_bytes(data, case["ext"])
     assert json.loads(json.dumps(export.to_value(opened, opened.doc))) == case["value"]
+
+
+# ---------------------------------------------------------------- decimal-comma sorting
+# (the same cases in web/tests/dataedit.test.ts)
+DANISH_CSV = "navn;pris\na;10,5\nb;1.234,5\nc;2\nd;-0,25\ne;x\nf;1,5\n"
+
+
+def test_semicolon_csv_sorts_decimal_comma_numbers():
+    opened = io.open_bytes(DANISH_CSV.encode(), "csv")
+    assert opened.sep == ";" and io.decimal_comma(opened)
+    sheet = opened.doc.sheets[0]
+    out = table.sort_rows(sheet, 1, False, io.decimal_comma(opened))
+    assert [r[0] for r in out.rows] == ["d", "f", "c", "a", "b", "e"]
+    # without the flag (a comma-separated file) "1,5" stays text
+    plain = table.sort_rows(sheet, 1)
+    assert [r[0] for r in plain.rows] == ["c", "f", "b", "a", "d", "e"]
+
+
+def test_comma_csv_keeps_comma_numbers_as_text():
+    opened = io.open_bytes(b'a,b\n"1,5",x\n', "csv")
+    assert not io.decimal_comma(opened)
+    assert not io.decimal_comma(io.open_bytes(b'{"a": 1}', "json"))
+
+
+@pytest.mark.parametrize(
+    ("text", "value"),
+    [("1,5", 1.5), ("-0,25", -0.25), ("1.234,5", 1234.5), ("12.345.678,9", 12345678.9),
+     ("1.234", None), ("1,", None), ("01,5", None), ("1.23,4", None), (" 2,5 ", 2.5)],
+)  # fmt: skip
+def test_comma_value(text, value):
+    assert table.comma_value(text, False) == value
+    assert table.comma_value(text, True) is None

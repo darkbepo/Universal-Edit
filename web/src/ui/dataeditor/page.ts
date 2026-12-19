@@ -14,7 +14,7 @@ import { display, editText, isNum } from "../../dataedit/cells";
 import * as csvtext from "../../dataedit/csvtext";
 import { exportBytes } from "../../dataedit/export";
 import { History } from "../../dataedit/history";
-import { DataError, FORMATS, NAMES, newDocument, openBytes, toBytes, type Opened } from "../../dataedit/io";
+import { DataError, decimalComma, FORMATS, NAMES, newDocument, openBytes, toBytes, type Opened } from "../../dataedit/io";
 import * as table from "../../dataedit/table";
 import { EditError, letter, type DataDoc, type Sheet } from "../../dataedit/table";
 import { backLabel } from "../back";
@@ -861,7 +861,8 @@ export class DataEditorPage {
   sort(descending: boolean): boolean {
     const c = this.cur[1];
     if (!this.hasCell()) return false;
-    return this.edit((s) => table.sortRows(s, c, descending), descending ? "Sort Z→A" : "Sort A→Z", null, [0, c]);
+    const comma = decimalComma(this.opened);
+    return this.edit((s) => table.sortRows(s, c, descending, comma), descending ? "Sort Z→A" : "Sort A→Z", null, [0, c]);
   }
 
   setHeader(on: boolean): boolean {

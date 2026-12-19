@@ -45,6 +45,11 @@ class Opened:
     lost: tuple[str, ...] = field(default=())  # what saving an edited file can't keep
 
 
+def decimal_comma(opened: Opened) -> bool:
+    """Whether "1,5" may be a number when sorting: a CSV / TSV not separated by commas."""
+    return opened.doc.format in ("csv", "tsv") and opened.sep != ","
+
+
 def _too_big(columns: int, rows: int) -> None:
     if columns * rows > MAX_CELLS:
         raise DataError(f"This file has more than {MAX_CELLS:,} cells: too many for the editor.")

@@ -7,7 +7,7 @@ import { SearchError } from "../src/codeedit/search";
 import { type Cell, display, editText, fromText, isMissing, sameCell } from "../src/dataedit/cells";
 import * as csvtext from "../src/dataedit/csvtext";
 import { History } from "../src/dataedit/history";
-import { DataError, newDocument, openBytes, toBytes } from "../src/dataedit/io";
+import { DataError, decimalComma, newDocument, openBytes, toBytes } from "../src/dataedit/io";
 import { detectIndent, dumps, parse } from "../src/dataedit/jsontree";
 import * as table from "../src/dataedit/table";
 import { toValue } from "../src/dataedit/export";
@@ -254,4 +254,41 @@ describe("save as: plain values", () => {
       expect(JSON.parse(JSON.stringify(toValue(opened, opened.doc)))).toEqual(c.value);
     });
   }
+});
+
+// ---------------------------------------------------------------- decimal-comma sorting
+// (the same cases in tests/test_dataedit.py)
+describe("decimal-comma sorting", () => {
+  const DANISH_CSV = "navn;pris\na;10,5\nb;1.234,5\nc;2\nd;-0,25\ne;x\nf;1,5\n";
+
+  it("sorts a ';' CSV's decimal-comma numbers by value", () => {
+    const opened = openBytes(new TextEncoder().encode(DANISH_CSV), "csv");
+    expect(opened.sep).toBe(";");
+    expect(decimalComma(opened)).toBe(true);
+    const sheet = opened.doc.sheets[0];
+    const out = table.sortRows(sheet, 1, false, decimalComma(opened));
+    expect(out.rows.map((r) => r[0])).toEqual(["d", "f", "c", "a", "b", "e"]);
+    const plain = table.sortRows(sheet, 1);
+    expect(plain.rows.map((r) => r[0])).toEqual(["c", "f", "b", "a", "d", "e"]);
+  });
+
+  it("keeps comma numbers as text in a ',' CSV", () => {
+    expect(decimalComma(openBytes(new TextEncoder().encode('a,b\n"1,5",x\n'), "csv"))).toBe(false);
+    expect(decimalComma(openBytes(new TextEncoder().encode('{"a": 1}'), "json"))).toBe(false);
+  });
+
+  it.each([
+    ["1,5", 1.5],
+    ["-0,25", -0.25],
+    ["1.234,5", 1234.5],
+    ["12.345.678,9", 12345678.9],
+    ["1.234", null],
+    ["1,", null],
+    ["01,5", null],
+    ["1.23,4", null],
+    [" 2,5 ", 2.5],
+  ] as const)("commaValue(%j)", (text, value) => {
+    expect(table.commaValue(text, false)).toBe(value);
+    expect(table.commaValue(text, true)).toBe(null);
+  });
 });

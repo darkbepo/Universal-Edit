@@ -3,7 +3,7 @@
 // plain snapshots.
 
 import { findAll, replaceAll as replaceText, type SearchOptions } from "../codeedit/search";
-import { type Cell, display, editText, fromText, guess, MISSING, numberValue, sameCell } from "./cells";
+import { type Cell, display, editText, fromText, guess, MISSING, numberValue, sameCell, strip } from "./cells";
 
 export type Row = readonly Cell[];
 export const MAX_CELLS = 1_000_000;
@@ -170,9 +170,22 @@ function natural(text: string): Part[] {
   return (text.match(/[0-9]+|[^0-9]+/g) ?? []).map((p): Part => ("0123456789".includes(p[0]) ? [0, Number(p), ""] : [1, 0, p.toLowerCase()]));
 }
 
-/** Numbers by value, then text in natural order (blanks are kept apart: always last). */
-export function sortKey(cell: Cell, typed: boolean): Key {
-  const value = numberValue(cell, typed);
+/** "1,5" / "-1.234,5": a number written with a decimal comma (Danish, German … CSV files,
+ * which are separated by ";"). Only with a comma: "1.234" stays one point two three four. */
+export const DECIMAL_COMMA = /^-?(?:0|[1-9]\d{0,2}(?:\.\d{3})+|[1-9]\d*),\d+$/;
+
+/** The number a text cell like "1.234,5" sorts by (null for anything else). */
+export function commaValue(cell: Cell, typed: boolean): number | null {
+  const text = typed ? "" : strip(display(cell));
+  if (!DECIMAL_COMMA.test(text)) return null;
+  return Number(text.replaceAll(".", "").replace(",", "."));
+}
+
+/** Numbers by value, then text in natural order (blanks are kept apart: always last).
+ * decimalComma: "1,5" is a number too (a CSV not separated by commas). */
+export function sortKey(cell: Cell, typed: boolean, decimalComma = false): Key {
+  let value = numberValue(cell, typed);
+  if (value === null && decimalComma) value = commaValue(cell, typed);
   if (value !== null) return [0, value, [], ""];
   const text = display(cell);
   return [1, 0, natural(text), text];
@@ -196,8 +209,8 @@ export function compareKeys(a: Key, b: Key): number {
 export const isBlank = (cell: Cell) => display(cell) === "";
 
 /** Stable: equal cells keep their order; blank cells go last either way. */
-export function sortRows(sheet: Sheet, c: number, descending = false): Sheet {
-  const full = sheet.rows.filter((r) => !isBlank(r[c])).map((r) => [sortKey(r[c], sheet.typed), r] as const);
+export function sortRows(sheet: Sheet, c: number, descending = false, decimalComma = false): Sheet {
+  const full = sheet.rows.filter((r) => !isBlank(r[c])).map((r) => [sortKey(r[c], sheet.typed, decimalComma), r] as const);
   const empty = sheet.rows.filter((r) => isBlank(r[c]));
   full.sort((a, b) => (descending ? -1 : 1) * compareKeys(a[0], b[0]));
   return { ...sheet, rows: [...full.map(([, r]) => r), ...empty] };

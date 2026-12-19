@@ -751,7 +751,8 @@ class DataEditorPage(QWidget):
         if c < 0:
             return False
         label = "Sort Z→A" if descending else "Sort A→Z"
-        return self._edit(lambda s: table.sort_rows(s, c, descending), label, select=(0, c))
+        comma = io.decimal_comma(self.opened)
+        return self._edit(lambda s: table.sort_rows(s, c, descending, comma), label, select=(0, c))
 
     def set_header(self, on: bool) -> bool:
         if self.doc.format not in HEADER_FORMATS:

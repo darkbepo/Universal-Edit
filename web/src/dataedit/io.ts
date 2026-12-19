@@ -62,6 +62,11 @@ function treeDoc(ext: string, root: Value): [DataDoc, tree.Located] {
   return [{ format: ext, sheets: [sheet] }, located];
 }
 
+/** Whether "1,5" may be a number when sorting: a CSV / TSV not separated by commas. */
+export function decimalComma(opened: Opened): boolean {
+  return (opened.doc.format === "csv" || opened.doc.format === "tsv") && opened.sep !== ",";
+}
+
 /** Throws DataError with a message for the user. */
 export function openBytes(data: Uint8Array, extension: string): Opened {
   let ext = extension.toLowerCase().replace(/^\.+/, "");

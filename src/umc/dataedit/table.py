@@ -12,6 +12,7 @@ from dataclasses import dataclass, replace
 from umc.codeedit import search
 from umc.dataedit.cells import (
     MISSING,
+    WS,
     Cell,
     display,
     edit_text,
@@ -189,9 +190,25 @@ def _natural(text: str) -> tuple[tuple[int, float, str], ...]:
     )
 
 
-def sort_key(cell: Cell, typed: bool) -> tuple:
-    """Numbers by value, then text in natural order; blanks are kept apart (always last)."""
+# "1,5" / "-1.234,5": a number written with a decimal comma (Danish, German … CSV files, which
+# are separated by ";"). Only with a comma: "1.234" stays one point two three four.
+DECIMAL_COMMA = re.compile(r"-?(?:0|[1-9]\d{0,2}(?:\.\d{3})+|[1-9]\d*),\d+")
+
+
+def comma_value(cell: Cell, typed: bool) -> float | None:
+    """The number a text cell like "1.234,5" sorts by (None for anything else)."""
+    text = "" if typed else display(cell).strip(WS)
+    if not DECIMAL_COMMA.fullmatch(text):
+        return None
+    return float(text.replace(".", "").replace(",", "."))
+
+
+def sort_key(cell: Cell, typed: bool, decimal_comma: bool = False) -> tuple:
+    """Numbers by value, then text in natural order; blanks are kept apart (always last).
+    ``decimal_comma``: "1,5" is a number too (a CSV not separated by commas)."""
     value = number_value(cell, typed)
+    if value is None and decimal_comma:
+        value = comma_value(cell, typed)
     if value is not None:
         return (0, value, (), "")
     text = display(cell)
@@ -202,11 +219,11 @@ def is_blank(cell: Cell) -> bool:
     return display(cell) == ""
 
 
-def sort_rows(sheet: Sheet, c: int, descending: bool = False) -> Sheet:
+def sort_rows(sheet: Sheet, c: int, descending: bool = False, decimal_comma: bool = False) -> Sheet:
     """Stable: equal cells keep their order; blank cells go last either way."""
     full = [r for r in sheet.rows if not is_blank(r[c])]
     empty = [r for r in sheet.rows if is_blank(r[c])]
-    full.sort(key=lambda r: sort_key(r[c], sheet.typed), reverse=descending)
+    full.sort(key=lambda r: sort_key(r[c], sheet.typed, decimal_comma), reverse=descending)
     return replace(sheet, rows=(*full, *empty))
 
 
