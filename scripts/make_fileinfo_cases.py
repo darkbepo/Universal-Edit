@@ -22,6 +22,8 @@ CASES = [
     (".gitignore", ".gitignore"), ("other", ".gitignore"), ("my file.tar gz", "a.txt"),
     ("x" * 252, "a.txt"), ("x" * 260, "a.txt"), ("café ☃", "a.txt"),
     (" nbsp ", "a.txt"), ("v1.2", "a.txt"), ("v1.2.txt", "a.txt"),
+    ("  .png", "r.png"), (".PNG", "r.png"), (".hidden", "r.png"), ("é" * 125, "a.txt"),
+    ("é" * 126, "a.txt"), ("\U0001F600" * 62, "a.txt"), ("\U0001F600" * 63, "a.txt"),
 ]  # fmt: skip
 
 

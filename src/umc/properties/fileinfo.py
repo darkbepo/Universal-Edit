@@ -45,6 +45,8 @@ def clean_name(text: str, old: Path) -> str:
     if name in (".", "..") or name.endswith("."):
         raise FileError("A file name can't end with a dot.")
     old_ext = suffix_of(old.name)
+    if old_ext and name.lower() == old_ext.lower():  # ".png" alone would become ".png.png"
+        raise FileError("Type a name before the extension.")
     new_ext = suffix_of(name)
     if not new_ext and old_ext:
         name += old_ext  # "holiday" → "holiday.jpg"
@@ -58,6 +60,11 @@ def clean_name(text: str, old: Path) -> str:
         raise FileError(f"Windows doesn't allow a file called “{name}”.")
     if len(name) > MAX_NAME:
         raise FileError(f"The name is too long (at most {MAX_NAME} characters).")
+    if len(name.encode("utf-8", "surrogatepass")) > MAX_NAME:  # what Linux / macOS disks count
+        raise FileError(
+            f"The name is too long (at most {MAX_NAME} bytes: letters with accents and "
+            "symbols take 2–4 each)."
+        )
     return name
 
 

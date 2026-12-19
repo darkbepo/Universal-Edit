@@ -32,6 +32,8 @@ export function cleanName(text: string, old: string): string {
   if (shown.length) throw new FileError(`A file name can't contain ${shown.join(" ")}.`);
   if (name === "." || name === ".." || name.endsWith(".")) throw new FileError("A file name can't end with a dot.");
   const oldExt = suffixOf(old);
+  // ".png" alone would become ".png.png"
+  if (oldExt && name.toLowerCase() === oldExt.toLowerCase()) throw new FileError("Type a name before the extension.");
   const newExt = suffixOf(name);
   if (!newExt && oldExt) name += oldExt;
   else if (newExt.toLowerCase() !== oldExt.toLowerCase()) {
@@ -40,5 +42,9 @@ export function cleanName(text: string, old: string): string {
   }
   if (RESERVED.has(name.split(".")[0].toLowerCase().replace(/\s+$/, ""))) throw new FileError(`Windows doesn't allow a file called “${name}”.`);
   if (length(name) > MAX_NAME) throw new FileError(`The name is too long (at most ${MAX_NAME} characters).`);
+  // what Linux / macOS disks count (a lone surrogate = 3 bytes, like Python's "surrogatepass")
+  if (new TextEncoder().encode(name).length > MAX_NAME) {
+    throw new FileError(`The name is too long (at most ${MAX_NAME} bytes: letters with accents and symbols take 2–4 each).`);
+  }
   return name;
 }

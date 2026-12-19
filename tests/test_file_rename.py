@@ -42,6 +42,9 @@ def test_clean_name_accepts(typed, expected):
         ("con.txt", "Windows doesn't allow"),
         ("LPT1", "Windows doesn't allow"),
         ("x" * 300 + ".txt", "too long"),
+        ("  .txt", "Type a name before the extension"),
+        (".TXT", "Type a name before the extension"),
+        ("é" * 126, "too long"),  # 126 characters, but 256 bytes with ".txt"
     ],
 )
 def test_clean_name_refuses(typed, words):
