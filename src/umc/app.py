@@ -180,7 +180,11 @@ def main(argv: list[str] | None = None) -> int:
     activate_all()  # installed editor add-ons become importable
 
     branding.set_windows_app_id()
+    from umc.gui import linux_qt
+
+    portal = linux_qt.use_portal_dialogs()  # Linux: the desktop's own file dialogs
     app = QApplication(sys.argv if argv is None else argv)
+    linux_qt.forget_portal_choice(portal)
     forget_bundled_qt_paths(app)
     from umc.gui.gc_guard import install_gui_gc
 

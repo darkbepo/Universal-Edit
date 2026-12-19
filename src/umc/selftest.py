@@ -6,6 +6,7 @@ packaged correctly). Writes a plain-text report and exits 0 on success, 1 on any
 
 from __future__ import annotations
 
+import sys
 import tempfile
 import traceback
 from pathlib import Path
@@ -718,6 +719,22 @@ def _document_details_check(d: Path) -> list[Path]:
     return out
 
 
+def _linux_plugins_check() -> list[Path]:
+    """Linux build: Qt's Wayland plugins and the portal file-dialog theme are inside."""
+    from PySide6.QtCore import QCoreApplication, QLibraryInfo
+
+    from umc.gui.linux_qt import missing_plugins
+
+    places = [Path(QLibraryInfo.path(QLibraryInfo.LibraryPath.PluginsPath))]
+    places += [Path(p) for p in QCoreApplication.libraryPaths()]
+    if getattr(sys, "_MEIPASS", None):
+        places.append(Path(sys._MEIPASS) / "PySide6" / "Qt" / "plugins")
+    for plugins in places:
+        if plugins.is_dir() and not missing_plugins(plugins):
+            return [plugins]
+    raise RuntimeError(f"Qt plugins missing: {[(str(p), missing_plugins(p)) for p in places]}")
+
+
 def run(report: Path) -> int:
     from PIL import Image
 
@@ -805,6 +822,11 @@ def run(report: Path) -> int:
             ("pdf -> png pages", lambda: _convert([out / "img0 + 2 more.pdf"], "pages:png", out)),
             ("pdf -> split", lambda: _convert([out / "img0 + 2 more.pdf"], "split:pdf", out)),
             ("quick convert: menus + png -> jpg next to it", lambda: _quick_convert_check(d)),
+            *(
+                [("Qt Wayland + portal plugins (Linux)", _linux_plugins_check)]
+                if sys.platform.startswith("linux")
+                else []
+            ),
             # last: it leaves a QCoreApplication behind
             (
                 "viewer (Qt Multimedia + FFmpeg backend)",

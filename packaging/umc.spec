@@ -74,6 +74,22 @@ EDITOR_IMPORTS = (
 )
 
 binaries = [(str(p), "bin") for p in BIN.glob("*") if p.is_file()] if BIN.is_dir() else []
+# Linux: Qt's Wayland platform + its decoration / shell / graphics plugins (else Qt falls back
+# to XWayland: blurry when scaled, no window activation) and the desktop-portal platform theme
+# (GNOME's own file dialogs; app.py picks it). PyInstaller's Qt hook collects these today;
+# they're listed so a hook change can't drop them silently. Same list as --self-test checks.
+if sys.platform.startswith("linux"):
+    from PySide6.QtCore import QLibraryInfo  # noqa: E402
+
+    from umc.gui.linux_qt import LINUX_QT_PLUGINS, missing_plugins  # noqa: E402
+
+    _qt_plugins = Path(QLibraryInfo.path(QLibraryInfo.LibraryPath.PluginsPath))
+    if missing_plugins(_qt_plugins):
+        raise SystemExit(f"Qt plugins missing in {_qt_plugins}: {missing_plugins(_qt_plugins)}")
+    for _kind, _pattern in LINUX_QT_PLUGINS:
+        binaries += [
+            (str(p), f"PySide6/Qt/plugins/{_kind}") for p in sorted((_qt_plugins / _kind).glob(_pattern))
+        ]
 datas = [
     (str(ROOT / "src" / "umc" / "gui" / "style.qss"), "umc/gui"),
     (str(ROOT / "src" / "umc" / "gui" / "logo.svg"), "umc/gui"),  # window / taskbar icon
