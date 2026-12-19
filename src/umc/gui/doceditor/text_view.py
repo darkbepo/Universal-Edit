@@ -355,17 +355,22 @@ def _drop_placeholder(block: QTextBlock) -> None:
 
 
 def _format_fragments(block: QTextBlock, change) -> None:
-    cursor = QTextCursor(block)
+    # Collect the fragments first: changing a format merges / splits fragments, and an
+    # iterator still walking them then reads freed memory (crashed on Debian 12 CI).
+    found = []
     it = block.begin()
     while not it.atEnd():
         frag = it.fragment()
         fmt = frag.charFormat()
         if not fmt.isImageFormat():
-            change(fmt)
-            cursor.setPosition(frag.position())
-            cursor.setPosition(frag.position() + frag.length(), QTextCursor.MoveMode.KeepAnchor)
-            cursor.setCharFormat(fmt)
+            found.append((frag.position(), frag.length(), fmt))
         it += 1
+    cursor = QTextCursor(block)
+    for pos, length, fmt in found:
+        change(fmt)
+        cursor.setPosition(pos)
+        cursor.setPosition(pos + length, QTextCursor.MoveMode.KeepAnchor)
+        cursor.setCharFormat(fmt)
     fmt = block.charFormat()
     change(fmt)
     cursor.setPosition(block.position())
