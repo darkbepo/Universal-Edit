@@ -44,12 +44,26 @@ def clock(ms: int) -> str:
     return f"{h}:{m:02d}:{s:02d}" if h else f"{m}:{s:02d}"
 
 
-def wheel_steps(angle_delta_y: int) -> int:
-    """Whole wheel notches in one wheel event (touchpads send small parts of a notch)."""
-    if angle_delta_y == 0:
-        return 0
-    steps = int(angle_delta_y / 120)
-    return steps if steps else (1 if angle_delta_y > 0 else -1)
+class WheelSteps:
+    """Whole wheel notches (120 units each) from wheel events. Touchpads and smooth wheels
+    send small parts of a notch: they add up here, and the rest waits for the next event —
+    so a touchpad swipe moves as far as the same turn of a wheel, not a notch per event.
+    Turning the other way starts afresh."""
+
+    NOTCH = 120
+
+    def __init__(self) -> None:
+        self.rest = 0
+
+    def add(self, angle_delta_y: int) -> int:
+        if angle_delta_y == 0:
+            return 0
+        if self.rest and (self.rest > 0) != (angle_delta_y > 0):
+            self.rest = 0
+        total = self.rest + angle_delta_y
+        steps = int(total / self.NOTCH)  # towards zero, so the rest keeps the sign
+        self.rest = total - steps * self.NOTCH
+        return steps
 
 
 # --------------------------------------------------------------------------- a slider that jumps
@@ -172,6 +186,7 @@ class WaveformView(QWidget):
         self.setMinimumHeight(120)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setToolTip("Click to play or pause")
+        self._wheel = WheelSteps()
 
     def set_levels(self, levels: list[float] | None) -> None:
         self.levels = levels
@@ -189,7 +204,7 @@ class WaveformView(QWidget):
         event.accept()
 
     def wheelEvent(self, event) -> None:  # noqa: N802
-        steps = wheel_steps(event.angleDelta().y())
+        steps = self._wheel.add(event.angleDelta().y())
         if steps:
             self.wheeled.emit(steps)
         event.accept()
@@ -243,6 +258,10 @@ class _ClickFilter(QObject):
     clicked = Signal()
     wheeled = Signal(int)
 
+    def __init__(self, parent: QObject | None = None) -> None:
+        super().__init__(parent)
+        self._wheel = WheelSteps()
+
     def eventFilter(self, obj, event) -> bool:  # noqa: N802
         t = event.type()
         if t == QEvent.Type.MouseButtonPress and event.button() == Qt.MouseButton.LeftButton:
@@ -251,7 +270,7 @@ class _ClickFilter(QObject):
         if t == QEvent.Type.MouseButtonDblClick:
             return True  # the two presses already played and paused
         if t == QEvent.Type.Wheel:
-            steps = wheel_steps(event.angleDelta().y())
+            steps = self._wheel.add(event.angleDelta().y())
             if steps:
                 self.wheeled.emit(steps)
             return True
@@ -301,11 +320,21 @@ class MediaView(QWidget):
         self.wave.clicked.connect(self.toggled)
         self.wave.wheeled.connect(self.wheel)
 
+        self._wheel = WheelSteps()
+
+        # "Volume N %" after a wheel turn: over the waveform for songs; for videos next to the
+        # volume slider, because QVideoWidget is a native window that covers any child label
         self.volume_note = QLabel(self.screen, objectName="ViewerVolumeNote")
         self.volume_note.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.volume_note.hide()
+        self.volume_level = QLabel(objectName="Muted")  # its room is kept: nothing jumps
+        self.volume_level.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        self.volume_level.setFixedWidth(
+            self.volume_level.fontMetrics().horizontalAdvance("100 %") + 6
+        )
         self._note_timer = QTimer(self, singleShot=True, interval=900)
         self._note_timer.timeout.connect(self.volume_note.hide)
+        self._note_timer.timeout.connect(self.volume_level.clear)
 
         self.play_button = QPushButton(objectName="Small")
         self.play_button.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -331,6 +360,7 @@ class MediaView(QWidget):
         cl.addSpacing(8)
         cl.addWidget(self.volume_icon)
         cl.addWidget(self.volume)
+        cl.addWidget(self.volume_level)
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(0)
@@ -403,6 +433,12 @@ class MediaView(QWidget):
     def wheel(self, steps: int) -> None:
         value = max(0, min(100, self.volume.value() + steps * VOLUME_STEP))
         self.volume.setValue(value)  # → volume_changed
+        if self.screen.currentWidget() is self.video:
+            self.volume_note.hide()
+            self.volume_level.setText(f"{value} %")
+            self._note_timer.start()
+            return
+        self.volume_level.clear()
         self.volume_note.setText(f"Volume {value} %")
         self.volume_note.adjustSize()
         self.volume_note.resize(self.volume_note.width() + 28, self.volume_note.height() + 14)
@@ -415,7 +451,7 @@ class MediaView(QWidget):
         self._note_timer.start()
 
     def wheelEvent(self, event) -> None:  # noqa: N802
-        steps = wheel_steps(event.angleDelta().y())
+        steps = self._wheel.add(event.angleDelta().y())
         if steps:
             self.wheel(steps)
         event.accept()

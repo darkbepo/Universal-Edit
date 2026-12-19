@@ -379,8 +379,33 @@ def test_waveform_click_pauses_and_wheel_sets_volume(qtbot, viewer, folder):
     assert media.volume.value() == min(100, start + 10)
     assert media.playback.volume == media.volume.value()
     assert not media.volume_note.isHidden()
+    assert media.volume_level.text() == ""  # songs: the note over the waveform only
     media.wheel(-30)
     assert media.volume.value() == 0
+
+
+def test_touchpad_wheel_adds_up_to_whole_steps():
+    from umc.gui.viewer.media import WheelSteps
+
+    w = WheelSteps()
+    assert [w.add(15) for _ in range(8)] == [0, 0, 0, 0, 0, 0, 0, 1]  # 8 × 15 = one notch
+    assert w.add(240) == 2 and w.add(0) == 0
+    assert w.add(100) == 0 and w.add(-30) == 0  # turning back drops what was gathered
+    assert w.add(-90) == -1
+    assert w.add(-130) == -1 and w.rest == -10
+
+
+def test_video_volume_note_shows_beside_the_slider(qtbot, viewer, folder):
+    viewer.open_path(folder / "clip.mp4")
+    media = viewer.media
+    qtbot.waitUntil(lambda: media.playback is not None, timeout=10000)
+    assert media.screen.currentWidget() is media.video
+    start = media.volume.value()
+    media.wheel(-1)
+    # the native video window would cover a label over the picture: it goes in the controls
+    assert media.volume_level.text() == f"{max(0, start - 5)} %"
+    assert media.volume_level.isVisible() and media.volume_note.isHidden()
+    qtbot.waitUntil(lambda: media.volume_level.text() == "", timeout=3000)
 
 
 def test_mini_player_keeps_playing_and_comes_back(qtbot, viewer, folder):
