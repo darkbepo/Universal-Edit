@@ -1,6 +1,6 @@
 # 03: Windows builds fail in the tests
 
-Status: ready-for-agent
+Status: done
 Blocked by: None
 Milestone: M8
 Goals: G3, G4

@@ -1,7 +1,7 @@
 # 016: Good enough to be every PC's file viewer
 
 Status: ready-for-agent
-Blocked by: 03
+Blocked by: None
 Milestone: M8
 Goals: G3, G4
 
