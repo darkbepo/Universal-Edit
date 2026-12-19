@@ -53,6 +53,11 @@ def test_parse_time():
             opts.parse_time(bad)
 
 
+def test_page_range_takes_typographic_dashes():
+    assert parse_page_range("1\u20133, 5\u2014", 6) == [0, 1, 2, 4, 5]
+    assert parse_page_range("2\u22123", 5) == [1, 2]
+
+
 def test_page_range():
     assert parse_page_range("all", 5) == [0, 1, 2, 3, 4]
     assert parse_page_range("1-2, 4", 5) == [0, 1, 3]

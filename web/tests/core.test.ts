@@ -68,6 +68,8 @@ describe("options", () => {
     expect(parsePageRange("1-2, 4", 5)).toEqual([0, 1, 3]);
     expect(parsePageRange("4-", 5)).toEqual([3, 4]);
     expect(() => parsePageRange("x", 5)).toThrow();
+    expect(parsePageRange("1\u20133, 5\u2014", 6)).toEqual([0, 1, 2, 4, 5]); // en / em dash
+    expect(parsePageRange("2\u22123", 5)).toEqual([1, 2]);
     expect(parsePageGroups("1, 2-", 3)).toEqual([[0], [1, 2]]);
   });
   it("hides options for other targets and by condition", () => {

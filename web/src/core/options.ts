@@ -76,7 +76,8 @@ export function parseTime(text: Value): number {
 
 /** "1-3, 5, 8-" → zero-based page indexes. Empty / "all" → every page. */
 export function parsePageRange(text: Value, pageCount: number): number[] {
-  const t = String(text ?? "").trim().toLowerCase();
+  // en / em dashes and minus signs ("1–3", what word processors type) count as "-"
+  const t = String(text ?? "").replace(/[\u2010-\u2015\u2212]/g, "-").trim().toLowerCase();
   if (!t || t === "all" || t === "*") return [...Array(pageCount).keys()];
   const pages: number[] = [];
   for (const raw of t.replaceAll(";", ",").split(",")) {

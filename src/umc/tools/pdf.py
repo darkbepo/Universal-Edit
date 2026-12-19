@@ -12,9 +12,13 @@ from umc.core.errors import ConversionError
 OPENABLE = {"pdf", "epub", "xps", "mobi", "fb2", "cbz"}
 
 
+_DASHES = str.maketrans(dict.fromkeys("\u2010\u2011\u2012\u2013\u2014\u2015\u2212", "-"))
+
+
 def parse_page_range(text: str, page_count: int) -> list[int]:
-    """Parse ``"1-3, 5, 8-"`` into zero-based page indexes. Empty/“all” → every page."""
-    text = (text or "").strip().lower()
+    """Parse ``"1-3, 5, 8-"`` into zero-based page indexes. Empty/“all” → every page. En / em
+    dashes and minus signs ("1–3", what word processors type) count as "-"."""
+    text = (text or "").translate(_DASHES).strip().lower()
     if text in ("", "all", "*"):
         return list(range(page_count))
     pages: list[int] = []
