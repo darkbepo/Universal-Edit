@@ -1095,7 +1095,8 @@ body.no-select { user-select: none; -webkit-user-select: none; }
 .vec-layer-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .vec-appearance .field { display: flex; align-items: center; gap: 6px; margin: 4px 0; font-size: 13px; }
 .vec-appearance .field > span:first-child { min-width: 64px; color: var(--muted); }
-.vec-appearance input[type="number"], .vec-appearance input[type="text"] { width: 100%; min-width: 0; }
+.vec-appearance input[type="number"], .vec-appearance input[type="text"], .vec-appearance textarea { width: 100%; min-width: 0; }
+.vec-appearance textarea { font: inherit; color: inherit; resize: vertical; }
 .vec-appearance input[type="color"] { width: 48px; height: 26px; padding: 0 2px; }
 .vec-appearance .check { display: flex; align-items: center; gap: 3px; }
 .vec-text-row[hidden] { display: none; }

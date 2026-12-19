@@ -298,3 +298,32 @@ def test_layers_list_nests_groups_topmost_first(page):
     assert rows == ["hi", "grp", "box"]
     grp = page.layers.topLevelItem(1)
     assert grp.childCount() == 1 and grp.child(0).text(0) == "dot"
+
+
+INKSCAPE_LINES = (
+    '<svg xmlns="http://www.w3.org/2000/svg" xmlns:sodipodi="http://sodipodi.sourceforge.net/'
+    'DTD/sodipodi-0.dtd" width="100" height="100"><text x="10" y="20">'
+    '<tspan sodipodi:role="line" x="10" y="20">One</tspan>'
+    '<tspan sodipodi:role="line" x="10" y="32">Two</tspan></text></svg>'
+)
+
+
+def test_multi_line_text_keeps_its_lines(qtbot, window, tmp_path):
+    from umc.vectoredit import doc as vdoc
+
+    f = tmp_path / "lines.svg"
+    f.write_text(INKSCAPE_LINES, encoding="utf-8")
+    page = open_file(qtbot, window, f)
+    page.canvas.set_selection([(0,)])
+    box = page.appearance.text_box
+    assert box.text() == "One\nTwo"
+    box.setFocus()
+    box.setPlainText("One\nTwo!\nThree")
+    page.canvas.setFocus()  # leaving the box applies it
+    el = vdoc.get(page.doc, (0,))
+    assert [t.get("y") for t in el.elements] == ["20", "32", "44"]
+    assert vdoc.text_value(el) == "One\nTwo!\nThree"
+    seen = []
+    page.ask_text = lambda *a: seen.append(a[2]) or "Only"
+    assert page.edit_text((0,)) and seen == ["One\nTwo!\nThree"]
+    assert len(vdoc.get(page.doc, (0,)).elements) == 1

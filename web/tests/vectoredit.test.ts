@@ -157,6 +157,10 @@ describe("vector document", () => {
     expect(runOps(c.src, c.ops)).toBe(c.out);
   });
 
+  it("text values show lines", () => {
+    for (const [src, path, want] of cases.text_values) expect(vdoc.textValue(vdoc.get(vdoc.parse(src), path))).toBe(want);
+  });
+
   it("hits and rubber bands", () => {
     const d = vdoc.parse(DRAWING);
     for (const [x, y, inside, pad, want] of cases.hits) expect(vdoc.hit(d, x, y, inside, pad)).toEqual(want);

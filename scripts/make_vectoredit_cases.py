@@ -173,6 +173,19 @@ DRAWING = """<?xml version="1.0"?>
 SIMPLE = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect x="1" y="1" width="2" height="2"/></svg>'
 EMPTY = '<svg xmlns="http://www.w3.org/2000/svg">\n</svg>\n'
 
+LINES = (
+    '<svg xmlns="http://www.w3.org/2000/svg" xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd">\n'
+    '  <text id="t" x="10" y="20" style="font-size:10px">\n'
+    '    <tspan sodipodi:role="line" id="a" x="10" y="20">One <tspan style="font-weight:bold">big</tspan></tspan>\n'
+    '    <tspan sodipodi:role="line" id="b" x="10" y="32.5">Two</tspan>\n'
+    "  </text>\n"
+    '  <text id="u" x="5 6 7" y="5">plain <tspan>words</tspan></text>\n'
+    '  <text id="v" x="1" y="2"><tspan x="1" dy="0">a</tspan></text>\n'
+    "</svg>\n"
+)  # fmt: skip
+# [source, path] → what the text box shows
+TEXT_VALUES = [(LINES, [0]), (LINES, [1]), (LINES, [2])]
+
 # [source, [op, ...]] → result text (or the error message)
 EDITS = [
     (DRAWING, [["move", [[1], [2]], 5, 5]]),
@@ -222,6 +235,16 @@ EDITS = [
     (SIMPLE, [["delete", [[]]]]),
     (SIMPLE, [["move", [], 1, 1]]),
     (SIMPLE, [["move", [[7]], 1, 1]]),
+]
+
+EDITS += [
+    (LINES, [["text", [0], "One big\nTWO"]]),
+    (LINES, [["text", [0], "One big\nTwo\nThree\nFour"]]),
+    (LINES, [["text", [0], "Only"]]),
+    (LINES, [["text", [0], "One big\nTwo"]]),
+    (LINES, [["text", [1], "a\nb & c"]]),
+    (LINES, [["text", [1], "one line"]]),
+    (LINES, [["text", [2], "a\nb"]]),
 ]
 
 HITS = [
@@ -323,6 +346,10 @@ def step2(cases: dict) -> None:
         for i in vdoc.items(d)
     ]
     cases["edits"] = [{"src": src, "ops": ops, "out": run_ops(src, ops)} for src, ops in EDITS]
+    cases["text_values"] = [
+        [src, path, vdoc.text_value(vdoc.get(vdoc.parse(src), tuple(path)))]
+        for src, path in TEXT_VALUES
+    ]
     cases["hits"] = []
     for src, x, y, inside, pad in HITS:
         p = vdoc.hit(vdoc.parse(src), x, y, tuple(inside), pad)

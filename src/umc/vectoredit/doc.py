@@ -487,13 +487,103 @@ def add(doc: VectorDoc, el: Element, parent: Path = ()) -> tuple[VectorDoc, Path
     return replace_at(doc, parent, host), (*parent, k)
 
 
+LINE_STEP = "1.2em"  # how far down a new line goes when the text gives no other step
+
+
+def _blank(node: Node) -> bool:
+    return isinstance(node, Text) and node.value.strip(" \t\r\n") == ""
+
+
+def _is_line(node: Node) -> bool:
+    """A tspan that starts a line of its own (Inkscape's ``sodipodi:role="line"``, or an own
+    x / y position)."""
+    return (
+        isinstance(node, Element)
+        and shapes.local(node.name) == "tspan"
+        and (node.get("sodipodi:role") == "line" or node.get("x") is not None
+             or node.get("y") is not None)
+    )  # fmt: skip
+
+
+def text_lines(el: Element) -> list[Element] | None:
+    """The line tspans of a text made of lines (nothing but them and white space inside),
+    None for a text of one line."""
+    lines = []
+    for c in el.children:
+        if _is_line(c):
+            assert isinstance(c, Element)
+            lines.append(c)
+        elif not _blank(c):
+            return None
+    return lines or None
+
+
+def text_value(el: Element) -> str:
+    """What the text box shows: a text's lines joined by line breaks."""
+    lines = text_lines(el)
+    return el.text() if lines is None else "\n".join(line.text() for line in lines)
+
+
+def _new_line(last: Element, before: Element | None, n: int, text: str) -> Element:
+    """Line ``n`` (1 = the first new one) after the text's last line ``last``: its settings,
+    one line step further down (the step between the last two lines, else ``LINE_STEP``)."""
+    attrs = [(k, v) for k, v in last.attrs if k not in ("id", "dy")]
+    ys = shapes.numbers(last.get("y"))
+    prev = shapes.numbers(before.get("y")) if before is not None else []
+    if len(ys) == 1 and len(prev) == 1:
+        attrs = [(k, num(ys[0] + n * (ys[0] - prev[0])) if k == "y" else v) for k, v in attrs]
+    else:
+        attrs = [(k, v) for k, v in attrs if k != "y"]
+        attrs.append(("dy", LINE_STEP))
+    return Element(last.name, tuple(attrs), (Text(xmlsrc.escape_text(text)),))
+
+
 def set_text(doc: VectorDoc, path: Path, text: str) -> VectorDoc:
+    """Type ``text`` into a text. In a text made of lines each line goes into its own tspan
+    (keeping its position and style; added lines copy the last one's, extra ones go); a line
+    break typed into a one-line text makes it a text of lines."""
     el = get(doc, path)
     if kind(el) != "text":
         raise VectorError("Only text can be typed into.")
-    if el.text() == text:
+    if text_value(el) == text:
         return doc
-    return replace_at(doc, path, el.with_children([Text(xmlsrc.escape_text(text))]))
+    parts = text.split("\n")
+    lines = text_lines(el)
+    if lines is None:
+        if len(parts) == 1:
+            return replace_at(doc, path, el.with_children([Text(xmlsrc.escape_text(text))]))
+        xs = [v for v in re.split(r"[ \t\r\n]+", (el.get("x") or "0").replace(",", " ")) if v]
+        x = xs[0] if xs else "0"
+        kids: list[Node] = [
+            Element("tspan", (("x", x),) + ((("dy", LINE_STEP),) if i else ()),
+                    (Text(xmlsrc.escape_text(line)),))
+            for i, line in enumerate(parts)
+        ]  # fmt: skip
+        return replace_at(doc, path, el.with_children(kids))
+    out: list[Node] = []
+    k = 0
+    gap: Node | None = None  # the white space before the last line
+    for c in el.children:
+        if not any(c is line for line in lines):
+            out.append(c)
+            continue
+        assert isinstance(c, Element)
+        if k >= len(parts):  # a line that is gone, with the white space before it
+            if out and _blank(out[-1]):
+                out.pop()
+        else:
+            if k == len(lines) - 1 and out and _blank(out[-1]):
+                gap = out[-1]
+            same = parts[k] == c.text()
+            out.append(c if same else c.with_children([Text(xmlsrc.escape_text(parts[k]))]))
+            if k == len(lines) - 1:
+                before = lines[-2] if len(lines) > 1 else None
+                for n, extra in enumerate(parts[len(lines) :], start=1):
+                    if gap is not None:
+                        out.append(gap)
+                    out.append(_new_line(c, before, n, extra))
+        k += 1
+    return replace_at(doc, path, el.with_children(out))
 
 
 def set_attr(doc: VectorDoc, path: Path, name: str, value: str | None) -> VectorDoc:

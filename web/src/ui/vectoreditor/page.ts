@@ -145,6 +145,7 @@ export class VectorEditorPage {
   private readonly layersEl = el("ul", "vec-layers");
   private readonly appearance = el("div", "vec-appearance");
   private readonly fields: Record<string, HTMLInputElement> = {};
+  private textBox!: HTMLTextAreaElement;
   private readonly textRow = el("label", "field vec-text-row");
   private readonly picker = el("input");
   private readonly helpDialog: HTMLDialogElement;
@@ -753,11 +754,11 @@ export class VectorEditorPage {
         this.setGeometry(Number(f.x.value), Number(f.y.value), Number(f.w.value), Number(f.h.value));
       });
     }
-    const text = el("input");
-    text.type = "text";
+    const text = el("textarea"); // one line per line of the drawing's text
+    text.rows = 3;
     text.setAttribute("aria-label", "Text");
     text.addEventListener("change", () => this.setTextContent(text.value));
-    this.fields.text = text;
+    this.textBox = text;
     this.textRow.append(el("span", "", "Text"), text);
     a.append(this.textRow);
   }
@@ -786,7 +787,7 @@ export class VectorEditorPage {
     }
     if (this.selection.length === 1 && shapes.kind(elx) === "text") {
       this.textRow.hidden = false;
-      f.text.value = elx.text();
+      this.textBox.value = vdoc.textValue(elx);
     }
   }
 
@@ -1273,7 +1274,14 @@ export class VectorEditorPage {
   }
 
   async editText(p: Path): Promise<boolean> {
-    const value = await this.askText("Change the text:", vdoc.get(this.doc, p).text());
+    const current = vdoc.textValue(vdoc.get(this.doc, p));
+    if (current.includes("\n")) {
+      // a prompt is one line: the side panel's box takes the lines
+      this.setSelection([p]);
+      this.textBox.focus();
+      return false;
+    }
+    const value = await this.askText("Change the text:", current);
     return value !== null && this.setTextContent(value, p);
   }
 

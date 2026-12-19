@@ -16,7 +16,7 @@ from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
-    QLineEdit,
+    QPlainTextEdit,
     QPushButton,
     QSlider,
     QTreeWidget,
@@ -32,6 +32,29 @@ from umc.vectoredit import shapes
 from umc.vectoredit.doc import Path, VectorDoc
 
 PATH_ROLE = Qt.ItemDataRole.UserRole
+
+
+class TextBox(QPlainTextEdit):
+    """The text of the selected text, one line per line of the drawing's text (Enter = a new
+    line); leaving the box applies it (``finished``)."""
+
+    finished = Signal()
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.setTabChangesFocus(True)
+        self.setFixedHeight(self.fontMetrics().lineSpacing() * 4 + 12)
+
+    def text(self) -> str:
+        return self.toPlainText()
+
+    def setText(self, text: str) -> None:  # noqa: N802 (Qt's name, like QLineEdit's)
+        if text != self.toPlainText():
+            self.setPlainText(text)
+
+    def focusOutEvent(self, event) -> None:  # noqa: N802
+        super().focusOutEvent(event)
+        self.finished.emit()
 
 
 class LayersPanel(QTreeWidget):
@@ -184,9 +207,9 @@ class AppearancePanel(QFrame):
         lay.addLayout(geo)
 
         self.text_label = QLabel("Text", objectName="Section")
-        self.text_box = QLineEdit()
+        self.text_box = TextBox()
         self.text_box.setAccessibleName("Text")
-        self.text_box.editingFinished.connect(lambda: page.set_text_content(self.text_box.text()))
+        self.text_box.finished.connect(self._text_done)
         lay.addWidget(self.text_label)
         lay.addWidget(self.text_box)
         self.hint = QLabel(
@@ -227,8 +250,12 @@ class AppearancePanel(QFrame):
         self.text_label.setVisible(text_el is not None)
         self.text_box.setVisible(text_el is not None)
         if text_el is not None:
-            self.text_box.setText(text_el.text())
+            self.text_box.setText(vdoc.text_value(text_el))
         self._filling = False
+
+    def _text_done(self) -> None:
+        if self.text_box.isVisible() and not self._filling:
+            self.page.set_text_content(self.text_box.text())
 
     def _none_toggled(self, which: str, on: bool) -> None:
         if self._filling:

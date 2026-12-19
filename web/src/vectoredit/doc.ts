@@ -450,11 +450,91 @@ export function add(doc: VectorDoc, el: Element, parent: Path = []): [VectorDoc,
   return [replaceAt(doc, parent, host), [...parent, k]];
 }
 
+export const LINE_STEP = "1.2em"; // how far down a new line goes when the text gives no other step
+
+const blankNode = (node: Node) => node instanceof Text && trim(node.value) === "";
+
+/** A tspan that starts a line of its own (Inkscape's sodipodi:role="line", or an own x / y). */
+const isLine = (node: Node): node is Element =>
+  node instanceof Element && shapes.local(node.name) === "tspan" &&
+  (node.get("sodipodi:role") === "line" || node.get("x") !== null || node.get("y") !== null);
+
+/** The line tspans of a text made of lines (nothing but them and white space inside), null for
+ * a text of one line. */
+export function textLines(el: Element): Element[] | null {
+  const lines: Element[] = [];
+  for (const c of el.children) {
+    if (isLine(c)) lines.push(c);
+    else if (!blankNode(c)) return null;
+  }
+  return lines.length ? lines : null;
+}
+
+/** What the text box shows: a text's lines joined by line breaks. */
+export function textValue(el: Element): string {
+  const lines = textLines(el);
+  return lines === null ? el.text() : lines.map((line) => line.text()).join("\n");
+}
+
+/** Line `n` (1 = the first new one) after the text's last line `last`: its settings, one line
+ * step further down (the step between the last two lines, else LINE_STEP). */
+function newLine(last: Element, before: Element | null, n: number, text: string): Element {
+  let attrs: [string, string][] = last.attrs.filter(([k]) => k !== "id" && k !== "dy").map(([k, v]) => [k, v]);
+  const ys = shapes.numbers(last.get("y"));
+  const prev = before !== null ? shapes.numbers(before.get("y")) : [];
+  if (ys.length === 1 && prev.length === 1) {
+    attrs = attrs.map(([k, v]) => [k, k === "y" ? num(ys[0] + n * (ys[0] - prev[0])) : v]);
+  } else {
+    attrs = attrs.filter(([k]) => k !== "y");
+    attrs.push(["dy", LINE_STEP]);
+  }
+  return new Element(last.name, attrs, [new Text(xmlsrc.escapeText(text))]);
+}
+
+/** Type `text` into a text. In a text made of lines each line goes into its own tspan (keeping
+ * its position and style; added lines copy the last one's, extra ones go); a line break typed
+ * into a one-line text makes it a text of lines. */
 export function setText(doc: VectorDoc, path: Path, text: string): VectorDoc {
   const el = get(doc, path);
   if (kind(el) !== "text") throw new VectorError("Only text can be typed into.");
-  if (el.text() === text) return doc;
-  return replaceAt(doc, path, el.withChildren([new Text(xmlsrc.escapeText(text))]));
+  if (textValue(el) === text) return doc;
+  const parts = text.split("\n");
+  const lines = textLines(el);
+  if (lines === null) {
+    if (parts.length === 1) return replaceAt(doc, path, el.withChildren([new Text(xmlsrc.escapeText(text))]));
+    const xs = (el.get("x") ?? "0").replaceAll(",", " ").split(/[ \t\r\n]+/).filter(Boolean);
+    const x = xs.length ? xs[0] : "0";
+    const kids: Node[] = parts.map(
+      (line, i) => new Element("tspan", i ? [["x", x], ["dy", LINE_STEP]] : [["x", x]], [new Text(xmlsrc.escapeText(line))]),
+    );
+    return replaceAt(doc, path, el.withChildren(kids));
+  }
+  const out: Node[] = [];
+  let k = 0;
+  let gap: Node | null = null; // the white space before the last line
+  for (const c of el.children) {
+    if (!lines.includes(c as Element)) {
+      out.push(c);
+      continue;
+    }
+    const line = c as Element;
+    if (k >= parts.length) {
+      // a line that is gone, with the white space before it
+      if (out.length && blankNode(out[out.length - 1])) out.pop();
+    } else {
+      if (k === lines.length - 1 && out.length && blankNode(out[out.length - 1])) gap = out[out.length - 1];
+      out.push(parts[k] === line.text() ? line : line.withChildren([new Text(xmlsrc.escapeText(parts[k]))]));
+      if (k === lines.length - 1) {
+        const before = lines.length > 1 ? lines[lines.length - 2] : null;
+        parts.slice(lines.length).forEach((extra, i) => {
+          if (gap !== null) out.push(gap);
+          out.push(newLine(line, before, i + 1, extra));
+        });
+      }
+    }
+    k++;
+  }
+  return replaceAt(doc, path, el.withChildren(out));
 }
 
 /** A plain attribute change (the Node tool's `d`, a rectangle's corner radius …). */

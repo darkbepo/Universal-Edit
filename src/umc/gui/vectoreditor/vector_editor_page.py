@@ -440,7 +440,11 @@ class VectorEditorPage(QWidget):
         return made.get(box.clickedButton(), "cancel" if "cancel" in buttons else "no")
 
     def ask_text(self, title: str, label: str, text: str) -> str | None:
-        value, ok = QInputDialog.getText(self, title, label, text=text)
+        """A line of text (several lines when ``text`` has them)."""
+        if "\n" in text:
+            value, ok = QInputDialog.getMultiLineText(self, title, label, text)
+        else:
+            value, ok = QInputDialog.getText(self, title, label, text=text)
         return value if ok else None
 
     def ask_colour(self, current: str | None) -> str | None:
@@ -844,7 +848,7 @@ class VectorEditorPage(QWidget):
 
     def edit_text(self, path) -> bool:
         el = vdoc.get(self.doc, tuple(path))
-        text = self.ask_text("Text", "Change the text:", el.text())
+        text = self.ask_text("Text", "Change the text:", vdoc.text_value(el))
         if text is None:
             return False
         return self.set_text_content(text, tuple(path))

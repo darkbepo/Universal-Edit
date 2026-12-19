@@ -298,3 +298,8 @@ def test_copy_and_paste():
     assert [list(p) for p in ps3] == c["drawing_paths"]
     with pytest.raises(vdoc.VectorError, match="nothing to paste"):
         vdoc.paste_text(d, '<svg xmlns="http://www.w3.org/2000/svg"><defs/></svg>')
+
+
+def test_text_values_show_lines():
+    for src, path, want in CASES["text_values"]:
+        assert vdoc.text_value(vdoc.get(vdoc.parse(src), tuple(path))) == want
