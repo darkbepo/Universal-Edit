@@ -44,7 +44,7 @@ from umc.editor import clipboard, effects, inpaint, layerfx, ops, selection
 from umc.editor import fonts as font_index
 from umc.editor.document import Document, check_size
 from umc.editor.history import History
-from umc.editor.io import load_layers, open_files
+from umc.editor.io import Opened, load_layers, open_files
 from umc.editor.save import SAVE_FORMATS, save_document
 from umc.editor.tools import TOOLS
 from umc.editor.tools.base import ToolContext
@@ -544,14 +544,17 @@ class EditorPage(QWidget):
 
     # ------------------------------------------------------------ document
     def open_paths(self, paths: list[Path]) -> bool:
+        notes: list[str] = []
         try:
-            doc, errors = open_files([Path(p) for p in paths])
+            doc, errors = open_files([Path(p) for p in paths], notes)
         except ConversionError as exc:
             self.show_message(str(exc), error=True)
             return False
         self.set_document(doc, [Path(p) for p in paths])
         if errors:
-            self.show_message(" ".join(errors), error=True)
+            self.show_message(" ".join(errors + notes), error=True)
+        elif notes:
+            self.show_message(" ".join(notes))
         return True
 
     def set_document(self, doc: Document, sources: list[Path] | None = None) -> None:
@@ -577,7 +580,8 @@ class EditorPage(QWidget):
         if self.doc is None:
             self.open_paths(paths)
             return
-        layers, (w, h), errors = load_layers([Path(p) for p in paths])
+        opened = Opened()
+        layers, (w, h), errors = load_layers([Path(p) for p in paths], opened)
         try:
             check_size(max(w, 1), max(h, 1))
         except ConversionError as exc:
@@ -585,7 +589,9 @@ class EditorPage(QWidget):
             return
         self._push(ops.add_layers(self.doc, layers))
         if errors:
-            self.show_message(" ".join(errors), error=True)
+            self.show_message(" ".join(errors + opened.notes), error=True)
+        elif opened.notes:
+            self.show_message(" ".join(opened.notes))
 
     def context(self) -> ToolContext:
         return ToolContext(

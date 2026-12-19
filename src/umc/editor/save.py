@@ -31,7 +31,8 @@ def make_save_job(
     doc: Document, dest: Path, target_id: str, option_values: dict | None, tmp: Path
 ) -> ConversionJob:
     src = tmp / f"{dest.stem or 'image'}.png"
-    doc.composite().save(src, format="PNG")
+    meta = {"icc_profile": doc.icc_profile, "exif": doc.exif}
+    doc.composite().save(src, format="PNG", **{k: v for k, v in meta.items() if v})
     converter = ImageConverter()
     files = [detect(src)]
     target = next((t for t in converter.targets(files) if t.id == target_id), None)

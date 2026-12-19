@@ -127,6 +127,19 @@ def test_open_paths_reports_bad_file(qtbot, tmp_path):
     assert "bad.png" in pg.message.text()
 
 
+def test_open_paths_says_only_the_first_frame_is_kept(qtbot, tmp_path):
+    from umc.gui.editor.editor_page import EditorPage
+
+    gif = tmp_path / "anim.gif"
+    frames = [Image.new("RGB", (8, 8), c) for c in ("red", "green", "blue")]
+    frames[0].save(gif, save_all=True, append_images=frames[1:], duration=100)
+    pg = EditorPage()
+    qtbot.addWidget(pg)
+    assert pg.open_paths([gif])
+    assert "only the first" in pg.message.text() and "anim.gif" in pg.message.text()
+    pg._ask_save_changes = lambda: "discard"
+
+
 def test_shortcut_selects_tool(page, qtbot):
     page.canvas.setFocus()
     qtbot.keyClick(page.canvas, Qt.Key.Key_E)

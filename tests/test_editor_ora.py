@@ -104,3 +104,21 @@ def test_open_files_converts_modes(tmp_path):
         paths.append(p)
     doc, errors = open_files(paths)
     assert not errors and all(la.image.mode == "RGBA" for la in doc.layers)
+
+
+def test_open_files_notes_animations_and_tiff_pages(tmp_path):
+    gif, tif, ico = tmp_path / "anim.gif", tmp_path / "pages.tif", tmp_path / "app.ico"
+    frames = [Image.new("RGB", (8, 8), c) for c in ("red", "green", "blue")]
+    frames[0].save(gif, save_all=True, append_images=frames[1:], duration=100)
+    frames[0].save(tif, save_all=True, append_images=frames[1:2])
+    Image.new("RGBA", (64, 64), "red").save(ico, sizes=[(16, 16), (64, 64)])
+    notes: list[str] = []
+    doc, errors = open_files([gif, tif, ico], notes)
+    assert not errors and len(doc.layers) == 3
+    assert notes == [
+        "“anim.gif” has 3 frames: only the first one is opened.",
+        "“pages.tif” has 2 pages: only the first one is opened.",
+    ]
+    notes.clear()
+    open_files([ico], notes)
+    assert notes == []

@@ -101,3 +101,45 @@ def test_save_moves_within_destination_folder(tmp_path, monkeypatch):
     monkeypatch.setattr(save_mod.os, "replace", same_drive_only)
     out = save_document(_doc(), dest_dir / "x.png", "png")
     assert out.exists() and sorted(p.name for p in dest_dir.iterdir()) == ["x.png"]
+
+
+def _photo(path):
+    """A 20 × 10 JPEG tagged orientation 6 (turn clockwise), with a camera name and a profile."""
+    from PIL import ImageCms
+
+    icc = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()
+    exif = Image.Exif()
+    exif[0x0112] = 6
+    exif[0x010F] = "TestCam"
+    Image.new("RGB", (20, 10), "red").save(path, exif=exif.tobytes(), icc_profile=icc)
+    return path, icc
+
+
+@pytest.mark.parametrize("fmt", ["jpg", "png", "webp"])
+def test_save_keeps_the_photos_exif_and_profile(tmp_path, fmt):
+    from umc.editor.io import open_files
+
+    src, icc = _photo(tmp_path / "photo.jpg")
+    doc, _ = open_files([src])
+    assert (doc.width, doc.height) == (10, 20)  # opened upright
+    out = save_document(doc, tmp_path / f"edited.{fmt}", fmt)
+    back = Image.open(out)
+    assert back.size == (10, 20)
+    assert back.getexif().get(0x010F) == "TestCam"
+    assert back.getexif().get(0x0112, 1) == 1  # not turned a second time by viewers
+    assert back.info.get("icc_profile") == icc
+
+
+def test_save_with_keep_metadata_off_drops_them(tmp_path):
+    from umc.editor.io import open_files
+
+    src, _ = _photo(tmp_path / "photo.jpg")
+    doc, _ = open_files([src])
+    out = save_document(doc, tmp_path / "edited.jpg", "jpg", {"keep_metadata": False})
+    back = Image.open(out)
+    assert 0x010F not in back.getexif() and not back.info.get("icc_profile")
+
+
+def test_new_picture_saves_without_metadata(tmp_path):
+    out = save_document(_doc(), tmp_path / "x.jpg", "jpg")
+    assert not len(Image.open(out).getexif())

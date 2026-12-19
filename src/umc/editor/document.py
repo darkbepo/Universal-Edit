@@ -61,6 +61,11 @@ class Document:
     # Layers selected in the layers list (several with Ctrl/Shift+click). The active layer is
     # always one of them: it's the one tools paint on. Not an undo step by itself.
     selected: set[int] = field(default_factory=set)
+    # The first opened photo's colour profile and EXIF (orientation reset: its pixels were
+    # turned upright on opening). save.py writes them into the picture it hands the converter,
+    # so "Keep metadata" keeps them. None for new pictures; .ora doesn't store them.
+    icc_profile: bytes | None = None
+    exif: bytes | None = None
 
     @classmethod
     def new(cls, width: int, height: int) -> Document:
