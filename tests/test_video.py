@@ -90,3 +90,56 @@ def test_cancel_stops_conversion(media, tmp_path):
     with pytest.raises(ConversionCancelled):
         target.converter.run(job)
     assert not list(tmp_path.iterdir())
+
+
+def _stream_seconds(path, kind):
+    import json
+    import subprocess
+
+    out = subprocess.run(
+        ["ffprobe", "-v", "error", "-select_streams", kind, "-show_entries", "stream=duration",
+         "-of", "json", str(path)],
+        capture_output=True, text=True, check=True,
+    ).stdout  # fmt: skip
+    return float(json.loads(out)["streams"][0]["duration"])
+
+
+def test_speed_with_copied_audio_re_encodes_it(media, tmp_path):
+    [out] = convert(
+        [media / "clip.mp4"], "mp4", tmp_path, speed=2.0, audio_codec="copy", preset="ultrafast"
+    )
+    assert abs(_stream_seconds(out, "a") - 1.0) < 0.15  # sped up with the picture
+    assert abs(_stream_seconds(out, "v") - 1.0) < 0.15
+
+
+def test_theora_quality_goes_the_right_way():
+    from umc.converters import codecs
+
+    best = codecs.video_quality_args("libtheora", 0, "medium", None)
+    worst = codecs.video_quality_args("libtheora", 51, "medium", None)
+    assert best == ["-q:v", "10"] and worst == ["-q:v", "0"]
+    assert codecs.video_quality_args("libtheora", 23, "medium", None) == ["-q:v", "5"]
+
+
+def test_target_size_refuses_lossless_audio(media, tmp_path):
+    from umc.core.errors import ConversionError
+
+    with pytest.raises(ConversionError, match="lossless"):
+        convert([media / "clip.mp4"], "mkv", tmp_path, target_size_mb=1, audio_codec="flac")
+
+
+def test_target_size_counts_copied_audio_at_its_own_bitrate(media, tmp_path, monkeypatch):
+    from umc.converters import sizing
+
+    seen = []
+    real = sizing.video_kbps_for
+    monkeypatch.setattr(sizing, "video_kbps_for", lambda mb, s, a: seen.append(a) or real(mb, s, a))
+    from umc.tools.ffmpeg import probe
+
+    source_kbps = probe(media / "clip.mp4").audio_kbps
+    assert source_kbps > 0
+    convert(
+        [media / "clip.mp4"], "mkv", tmp_path, target_size_mb=1, audio_codec="copy",
+        preset="ultrafast",
+    )  # fmt: skip
+    assert seen == [source_kbps]

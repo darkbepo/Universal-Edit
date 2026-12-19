@@ -253,6 +253,8 @@ class VideoConverter(Converter):
             raise ConversionError(f"“{src.name}” has no video stream.")
         seek, duration = trim_args(o.start, o.end, info.duration)
         copy_video = o.video_codec == "copy"
+        # a changed speed needs the sound re-encoded too (atempo), or it stays at normal speed
+        copy_audio = o.audio_codec == "copy" and (copy_video or o.speed == 1.0)
         two_pass = False
 
         args = [*seek, "-i", str(src), "-map", "0:v:0"]
@@ -272,10 +274,7 @@ class VideoConverter(Converter):
                 vf.append("scale=trunc(iw/2)*2:trunc(ih/2)*2")  # 4:2:0 needs even sizes
             bitrate = o.video_bitrate if o.rate_control == "bitrate" else None
             if o.target_size_mb > 0:
-                has_audio = info.has_audio and not o.remove_audio
-                audio_kbps = (
-                    0 if not has_audio else (128 if o.audio_codec == "copy" else o.audio_bitrate)
-                )
+                audio_kbps = self._audio_budget(o, info, container, copy_audio)
                 bitrate = sizing.video_kbps_for(o.target_size_mb, duration / o.speed, audio_kbps)
                 two_pass = enc in sizing.TWO_PASS_ENCODERS
             args += ["-c:v", enc, *codecs.video_quality_args(enc, o.crf, o.preset, bitrate)]
@@ -291,10 +290,11 @@ class VideoConverter(Converter):
         # --- audio
         if o.remove_audio or not info.has_audio:
             args += ["-an"]
-        elif o.audio_codec == "copy":
+        elif copy_audio:
             args += ["-c:a", "copy"]
         else:
-            acodec = codecs.resolve_audio_codec(container, o.audio_codec)
+            choice = "auto" if o.audio_codec == "copy" else o.audio_codec
+            acodec = codecs.resolve_audio_codec(container, choice)
             args += ["-c:a", codecs.audio_encoder(acodec)]
             if acodec not in ("flac", "pcm"):
                 args += ["-b:a", f"{o.audio_bitrate}k"]
@@ -356,6 +356,21 @@ class VideoConverter(Converter):
             dest.unlink(missing_ok=True)
             raise
         return dest
+
+    @staticmethod
+    def _audio_budget(o: VideoOptions, info, container: str, copy_audio: bool) -> int:
+        """kbps the sound takes from a target size: a copied track at its own bitrate."""
+        if o.remove_audio or not info.has_audio:
+            return 0
+        if copy_audio:
+            return info.audio_kbps or 192
+        choice = "auto" if o.audio_codec == "copy" else o.audio_codec
+        if codecs.resolve_audio_codec(container, choice) in ("flac", "pcm"):
+            raise ConversionError(
+                "A target size can't be kept with lossless audio (FLAC / PCM): its size depends"
+                " on the sound. Choose another audio codec, or remove the audio."
+            )
+        return o.audio_bitrate
 
     @staticmethod
     def _video_filters(o: VideoOptions) -> list[str]:

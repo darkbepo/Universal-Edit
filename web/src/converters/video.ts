@@ -5,7 +5,7 @@ import {
   AUDIO_CODEC_LABELS, audioEncoderArgs, CONTAINERS, pick, qualityArgs, resolveAudioCodec,
   resolveVideoCodec, VIDEO_CODEC_LABELS, VIDEO_ENCODERS, X264_PRESETS,
 } from "./codecs";
-import { audioKbpsFor, TWO_PASS_ENCODERS, videoKbpsFor } from "./sizing";
+import { audioKbpsFor, audioKbpsOf, TWO_PASS_ENCODERS, videoKbpsFor } from "./sizing";
 import { WEBCODECS_VIDEO } from "./codecs";
 import { baseName, MIME, selectExpr, uniqueNamer } from "./util";
 
@@ -189,6 +189,9 @@ export const videoConverter: Converter = {
       const copyVideo = o.video_codec === "copy";
       let twoPass = false;
       const speed = copyVideo ? 1 : Number(o.speed);
+      // a changed speed needs the sound re-encoded too (atempo), or it stays at normal speed
+      const copyAudio = o.audio_codec === "copy" && speed === 1;
+      const audioChoice = o.audio_codec === "copy" ? "auto" : String(o.audio_codec);
       const args = [...seek, "-i", path, "-map", "0:v:0"];
       if (info.hasAudio && !o.remove_audio) args.push("-map", "0:a:0?");
       args.push("-map_metadata", "0", "-sn");
@@ -208,7 +211,11 @@ export const videoConverter: Converter = {
         let bitrate: number | null = null;
         if (Number(o.target_size_mb) > 0) {
           const withAudio = info.hasAudio && !o.remove_audio;
-          const audioKbps = withAudio ? (o.audio_codec === "copy" ? 128 : Number(o.audio_bitrate)) : 0;
+          if (withAudio && !copyAudio && ["flac", "pcm"].includes(resolveAudioCodec(container, audioChoice))) {
+            throw new ConversionError("A target size can't be kept with lossless audio (FLAC / PCM): its size depends on the sound. Choose another audio codec, or remove the audio.");
+          }
+          // a copied track counts at its own bitrate
+          const audioKbps = !withAudio ? 0 : copyAudio ? audioKbpsOf(await ff.inputLog(path)) || 192 : Number(o.audio_bitrate);
           bitrate = videoKbpsFor(Number(o.target_size_mb), duration / speed, audioKbps);
           twoPass = TWO_PASS_ENCODERS.has(enc);
         }
@@ -218,10 +225,10 @@ export const videoConverter: Converter = {
       }
       if (o.remove_audio || !info.hasAudio) {
         args.push("-an");
-      } else if (o.audio_codec === "copy") {
+      } else if (copyAudio) {
         args.push("-c:a", "copy");
       } else {
-        const acodec = resolveAudioCodec(container, String(o.audio_codec));
+        const acodec = resolveAudioCodec(container, audioChoice);
         args.push(...audioEncoderArgs(ff.encoders, acodec, AUDIO_CODEC_LABELS[acodec]));
         if (!["flac", "pcm"].includes(acodec)) args.push("-b:a", `${o.audio_bitrate}k`);
         const af = speed !== 1 ? atempoChain(speed) : [];

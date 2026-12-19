@@ -126,7 +126,7 @@ async function normalise(ff: Engine, f: InputFile, o: Values): Promise<string> {
   return path;
 }
 
-async function convertSub(ff: Engine, src: string, dest: string, fmt: string, o: Values, name: string, map = "0:s:0"): Promise<Uint8Array> {
+async function convertSub(ff: Engine, src: string, dest: string, fmt: string, _o: Values, name: string, map = "0:s:0"): Promise<Uint8Array> {
   const args = ["-i", src, "-map", map];
   if (CODEC[fmt]) args.push("-c:s", CODEC[fmt]);
   args.push("-f", MUXER[fmt], dest);

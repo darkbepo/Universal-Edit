@@ -6,6 +6,7 @@ import type { InputFile } from "../src/core/types";
 import { groupName, pageGroups } from "../src/converters/pdf";
 import { orderFiles, outputSize } from "../src/converters/slideshow";
 import { atempoChain, trimArgs } from "../src/converters/video";
+import { audioKbpsOf } from "../src/converters/sizing";
 import { selectExpr, uniqueNamer } from "../src/converters/util";
 import { resolveVideoCodec } from "../src/converters/codecs";
 import { plan } from "../src/converters/docroute";
@@ -54,6 +55,13 @@ describe("options", () => {
     expect(parseTime("")).toBe(0);
     expect(() => parseTime("abc")).toThrow();
     for (const bad of ["-2", "1:-30", "-0:05", "Infinity", -1]) expect(() => parseTime(bad)).toThrow(/negative|valid time/);
+  });
+  it("reads a copied audio track's bitrate for a target size", () => {
+    expect(audioKbpsOf("  Stream #0:1[0x2](und): Audio: aac (LC) (mp4a / 0x6134706D), 44100 Hz, mono, fltp, 69 kb/s (default)")).toBe(69);
+    expect(audioKbpsOf("  Stream #0:1: Audio: flac, 48000 Hz, stereo, s16")).toBe(922);
+    expect(audioKbpsOf("  Stream #0:1: Audio: pcm_s16le, 48000 Hz, 5.1(side), s16")).toBe(4608);
+    expect(audioKbpsOf("  Stream #0:1(eng): Audio: opus, 48000 Hz, stereo, fltp")).toBe(192);
+    expect(audioKbpsOf("  Stream #0:0: Video: h264")).toBe(0);
   });
   it("parses page ranges", () => {
     expect(parsePageRange("all", 3)).toEqual([0, 1, 2]);

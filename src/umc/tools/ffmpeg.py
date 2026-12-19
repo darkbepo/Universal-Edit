@@ -51,6 +51,7 @@ class MediaInfo:
     frame_count: int = 0
     rotation: int = 0  # display rotation in degrees (0, 90, 180, 270), from the container
     sample_rate: int = 0  # of the first audio stream (0 if unknown / none)
+    audio_kbps: int = 0  # bitrate of the first audio stream, estimated when not stored (0 = none)
 
 
 def _parse_rate(rate: str | None) -> float:
@@ -84,6 +85,27 @@ def _rotation(stream: dict | None) -> int:
         return int(round(float(value))) % 360 if value is not None else 0
     except (TypeError, ValueError):
         return 0
+
+
+_LOSSLESS_AUDIO = ("flac", "alac", "wavpack", "truehd", "mlp", "tta", "ape")
+
+
+def _audio_kbps(stream: dict | None) -> int:
+    """The audio stream's bitrate: as stored, or Matroska's BPS tag, else a guess from its codec
+    (lossless ≈ 60 % of PCM, anything else 192 kbps — on the high side, so a size isn't missed)."""
+    if not stream:
+        return 0
+    tags = {k.lower(): v for k, v in (stream.get("tags") or {}).items()}
+    bps = _int(stream.get("bit_rate")) or _int(tags.get("bps")) or _int(tags.get("bps-eng"))
+    if bps:
+        return max(1, round(bps / 1000))
+    codec = str(stream.get("codec_name") or "")
+    pcm = _int(stream.get("sample_rate")) * (_int(stream.get("channels")) or 2) * 16 / 1000
+    if codec.startswith("pcm_"):
+        return round(pcm) or 1536
+    if codec in _LOSSLESS_AUDIO:
+        return round(pcm * 0.6) or 900
+    return 192
 
 
 def probe(path: Path) -> MediaInfo:
@@ -136,6 +158,7 @@ def probe(path: Path) -> MediaInfo:
         frame_count=frames,
         rotation=_rotation(video),
         sample_rate=_int((audio or {}).get("sample_rate")),
+        audio_kbps=_audio_kbps(audio),
     )
 
 

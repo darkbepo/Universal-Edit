@@ -197,7 +197,9 @@ def video_quality_args(encoder: str, crf: int, preset: str, bitrate_kbps: int | 
         # No constant-quality mode: approximate from CRF with a bitrate.
         kbps = int(20000 * (0.85**crf))
         return ["-b:v", f"{max(300, kbps)}k"]
-    if encoder in ("mpeg4", "mpeg2video", "wmv2", "flv", "libtheora"):
+    if encoder == "libtheora":  # 0…10, higher = better (the qscale ones below are the reverse)
+        return ["-q:v", str(round(10 - crf * 10 / 51))]
+    if encoder in ("mpeg4", "mpeg2video", "wmv2", "flv"):
         q = 2 + round(crf * 29 / 51)
         return ["-q:v", str(q)]
     if encoder.startswith("prores"):
