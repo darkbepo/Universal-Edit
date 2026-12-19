@@ -256,6 +256,11 @@ import). Things that differ there:
   `LD_LIBRARY_PATH` (bundled libstdc++ → the system FFmpeg failed "GLIBCXX_3.4.32 not found" on
   Debian 13 / Ubuntu 24.04) and `QT_PLUGIN_PATH` / `QML2_IMPORT_PATH`; `app.restore_child_library_path`
   (first thing in `main`) and `app.forget_bundled_qt_paths` (right after the QApplication) undo it.
+- File dialogs: `gui/linux_qt.use_portal_dialogs` sets `QT_QPA_PLATFORMTHEME=xdgdesktopportal`
+  before the QApplication (on a screen, portal service installed, user hasn't chosen a theme),
+  so GNOME / KDE show their own pickers (Qt's own when the portal has no file chooser); the spec
+  bundles `LINUX_QT_PLUGINS` (Wayland platform / decorations / shell + that theme), checked by
+  `--self-test`.
 - **The .deb must not carry `libstdc++` / `libgcc_s`** (`SYSTEM_LIBS` in `umc.spec`): the
   system's graphics driver loads into the app and needs the newer system copy, else no OpenGL
   (Ubuntu 26.04). `universal-edit --test-opengl` checks it; the install tests run it under Xvfb.
@@ -1123,7 +1128,10 @@ Logs: `%LOCALAPPDATA%\UniversalEdit\umc.log` (Windows),
       `single_instance.claim`: copies started together (a multi-file right-click while the app
       is closed) race for the QLockFile; the winner becomes the window, the others keep
       offering their file for up to 8 s. The sender is plain Python (`_exchange`: the named
-      pipe `\\.\pipe\<name>` on Windows, Qt's socket file elsewhere) and waits for the
+      pipe `\\.\pipe\<name>` on Windows, else a socket in `$XDG_RUNTIME_DIR`, without one Qt's temp
+      folder) and passes its `XDG_ACTIVATION_TOKEN` along (`with_activation`): `_bring_forward`
+      puts it in the environment while it shows / activates, so Wayland lets the window come
+      forward (desktop entries have `StartupNotify=true`; the Nautilus extension asks GDK for one) and waits for the
       window's "ok" before hanging up — closing right after writing lost the message on
       Windows, and a Qt socket on a helper thread crashed Qt. The installer's [Run] writes each switch as ticked and
       its [Code] starts an upgrade's ticks from the current registry state (Settings window).
@@ -1646,7 +1654,9 @@ Logs: `%LOCALAPPDATA%\UniversalEdit\umc.log` (Windows),
        `MediaView` (big) or `MiniPlayer` (under the list) — a file left while playing moves to the
        mini player without restarting; with the mini player going a new media file opens paused.
        Click on picture / waveform = play / pause only (never seeks); `JumpSlider` jumps to the
-       click; wheel = volume ±5 (QSettings `viewer/volume`). **No sound device → no
+       click; wheel = volume ±5 per whole notch (`WheelSteps` adds touchpad bits up; QSettings
+       `viewer/volume`; over a video the "N %" shows beside the slider — QVideoWidget is a native
+       window that hides child labels). **No sound device → no
        QAudioOutput** (`QMediaDevices.audioOutputs()` empty): with one, Qt's FFmpeg backend
        deadlocked in `stop()` / `setVideoOutput()` (headless CI); without, playback still runs
        at real speed. `Playback.close` never calls `stop()`: a video still playing after the
@@ -1746,11 +1756,15 @@ Logs: `%LOCALAPPDATA%\UniversalEdit\umc.log` (Windows),
        `os.replace`; keeps the password. `PasswordNeeded` (py7zr reports a wrong password as
        LZMAError / CrcError, so with a password given those mean "wrong password"). Model `viewer/archive.py` (`Tree` with made-up folders,
        `files_to_add`, `keep_both`, `extract_here_folder`). Page `gui/viewer/archive_view.py`:
-       jobs on a plain thread (`Job`, results through bound-method slots; `drag_files` waits in a
-       local event loop polling `job.outcome`). A file inside is unpacked into the viewer's temp
+       jobs on a plain thread (`Job`, results through bound-method slots). Dragging out never
+       waits inside the drag (Wayland refuses a drag whose press is stale): a press on the
+       selection unpacks it ahead (`prepare_on_press`, ≤ `PREPARE_ON_PRESS` 256 MB, a `DragPrep`
+       job) and `startDrag` offers it if ready (`request_drag`), else starts it and says "drag
+       again" when ready; a password is asked only on a real drag attempt. A file inside is unpacked into the viewer's temp
        folder and shown with the normal views (`ViewerWindow._preview_inner`, `inner` = its name;
        Convert / Edit / Properties off, text read-only); Back / Up return to the list. Offscreen
-       Qt can't drag: tests call `drag_files` / `dropEvent` — check a real drag on Windows.
+       Qt can't drag: tests replace `EntryList.exec_drag` / call `dropEvent` — check a real drag
+       on Windows and GNOME Wayland.
        Write jobs run on non-daemon threads and `shutdown` joins them (else quitting mid-save
        left the temp file); finished `Job`s stay in `_old_jobs` until their thread ends (the last
        reference to a QObject must not drop on the worker thread). `.tar.gz` gets no Open with:
