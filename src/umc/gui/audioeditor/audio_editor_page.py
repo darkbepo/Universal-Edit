@@ -366,6 +366,7 @@ class AudioEditorPage(QWidget):
         self._save_peak = -float("inf")
         self.sources: list[Path] = []
         self.clipboard: np.ndarray | None = None
+        self.clipboard_rate = 0  # the sample rate the copied samples are at
         self.opening = False
         self.saving = False
         self._cancel = threading.Event()
@@ -775,7 +776,7 @@ class AudioEditorPage(QWidget):
             clip = doc.copy()
             if clip is None:
                 return False
-            self.clipboard = clip
+            self.clipboard, self.clipboard_rate = clip, doc.rate
         else:
             return self._edit(key)
         view.update()
@@ -789,8 +790,10 @@ class AudioEditorPage(QWidget):
             clip = doc.cut()
             changed = clip is not None
             if changed:
-                self.clipboard = clip
+                self.clipboard, self.clipboard_rate = clip, doc.rate
         elif key == "paste":
+            if self.clipboard is not None and self.clipboard_rate != doc.rate:
+                return self._paste_resampled()
             changed = self.clipboard is not None and doc.paste(self.clipboard)
         elif key == "amplify":
             a, b = doc.span()
@@ -855,6 +858,21 @@ class AudioEditorPage(QWidget):
             f"Couldn't do “{label}”. See the log for details.",
         )
         return False
+
+    def _paste_resampled(self) -> bool:
+        """Paste what was copied from a sound at another sample rate: converted to this one
+        first (on the worker thread), so it keeps its speed and pitch."""
+        doc = self.doc
+        clip = ops.fit_channels(self.clipboard, doc.channels)
+        source_rate, rate = self.clipboard_rate, doc.rate
+        a, b = doc.selection
+        return self._start_change(
+            "Paste",
+            "Converting the copied sound to this sound's sample rate…",
+            a,
+            b,
+            lambda _part, cancel, progress: resample(clip, source_rate, rate, cancel, progress),
+        )
 
     def _start_noise(self) -> bool:
         """Ask how much, then reduce the learned noise in the selection (or everything)."""

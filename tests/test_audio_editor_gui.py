@@ -511,6 +511,26 @@ def test_record_at_another_rate_is_converted(window, qtbot, media, monkeypatch):
     assert doc.frames == frames and not doc.dirty
 
 
+def test_paste_into_a_sound_at_another_rate_keeps_speed_and_pitch(window, qtbot, media):
+    import numpy as np
+
+    from umc.audioedit.document import AudioDoc
+
+    page = open_in_editor(window, qtbot, [media / "tone.wav"])
+    rate = page.doc.rate
+    page.doc.set_selection(0, rate // 2)  # half a second
+    assert page.run("copy") and page.clipboard_rate == rate
+    page._opened(AudioDoc(8000, np.zeros((1, 8000), np.float32)), [])
+    doc = page.doc
+    doc.set_selection(4000)
+    with qtbot.waitSignal(page.change_done, timeout=20000):
+        page.run("paste")
+    assert doc.frames == 8000 + 4000  # still half a second
+    assert doc.selection == (4000, 8000) and doc.dirty
+    page.undo()
+    assert doc.frames == 8000
+
+
 def test_record_in_an_empty_editor_makes_a_new_sound(window, qtbot, monkeypatch):
     from umc.audioedit import record
 

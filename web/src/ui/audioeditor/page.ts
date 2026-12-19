@@ -116,6 +116,7 @@ export class AudioEditorPage {
   doc: AudioDoc | null = null;
   sources: string[] = [];
   clipboard: Samples | null = null;
+  clipboardRate = 0; // the sample rate the copied samples are at
   start = 0; // mix frame at the left edge (the view runs in mix time; the selection is the track's)
   fpp = 1; // frames per pixel
   playHead: number | null = null;
@@ -1257,15 +1258,18 @@ export class AudioEditorPage {
     else if (key === "learn_noise") ok = this.learnNoise();
     else if (key === "copy") {
       const clip = doc.copy();
-      if (clip) this.clipboard = clip;
+      if (clip) [this.clipboard, this.clipboardRate] = [clip, doc.rate];
       ok = !!clip;
     } else {
       this.stop();
       if (key === "cut") {
         const clip = doc.cut();
-        if (clip) this.clipboard = clip;
+        if (clip) [this.clipboard, this.clipboardRate] = [clip, doc.rate];
         ok = !!clip;
-      } else if (key === "paste") ok = doc.paste(this.clipboard);
+      } else if (key === "paste") {
+        const clip = await this.clipAtRate(doc);
+        ok = this.doc === doc && doc.paste(clip); // another sound may have been opened meanwhile
+      }
       else if (key === "amplify") {
         const [a, b] = doc.span();
         const db = await amplifyDialog(ops.peakDb(ops.slice(doc.samples, a, b)));
@@ -1287,6 +1291,23 @@ export class AudioEditorPage {
     }
     this.update();
     return ok;
+  }
+
+  /** What was copied, at `doc`'s sample rate (copied from a sound at another rate: converted, so
+   * it keeps its speed and pitch). */
+  private async clipAtRate(doc: AudioDoc): Promise<Samples | null> {
+    const clip = this.clipboard;
+    if (!clip || this.clipboardRate === doc.rate) return clip;
+    const fitted = ops.fitChannels(clip, doc.channels);
+    this.showMessage("Converting the copied sound to this sound's sample rate…");
+    try {
+      return await resample(fitted, this.clipboardRate, doc.rate);
+    } catch (e) {
+      console.error(e);
+      return resampleLinear(fitted, this.clipboardRate, doc.rate); // the browser's resampler failed
+    } finally {
+      this.showMessage("");
+    }
   }
 
   /** Stops the running worker change (speed / pitch, noise). Cancel is only shown once the worker runs *this* job
