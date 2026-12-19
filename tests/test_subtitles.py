@@ -215,3 +215,47 @@ def test_shift_text_matches_the_web():  # same case as web/tests/subtitles.test.
         "srt",
     )
     assert "00:00:02,500 --> 00:00:04,000\nGone" in shift_text(LATE, "srt", 1.5)[0]
+
+
+def _refuse_parse(monkeypatch):
+    """Our reader refuses the file (FFmpeg still reads it)."""
+    from umc.subedit import formats
+
+    def refuse(*_a, **_k):
+        raise formats.SubtitleError("odd file")
+
+    monkeypatch.setattr(formats, "parse", refuse)
+
+
+def test_delay_falls_back_to_ffmpeg_when_our_reader_refuses(subs, tmp_path, monkeypatch):
+    _refuse_parse(monkeypatch)
+    [vtt] = convert([subs["utf8"]], "vtt", tmp_path, shift=2.5)
+    assert "02.700 --> 00:04.000" in vtt.read_text(encoding="utf-8")
+
+
+def test_earlier_shift_refuses_plainly_when_our_reader_refuses(subs, tmp_path, monkeypatch):
+    from umc.converters.subtitles import SHIFT_EARLIER_FAILED
+    from umc.core.errors import ConversionError
+
+    _refuse_parse(monkeypatch)
+    with pytest.raises(ConversionError) as err:
+        convert([subs["utf8"]], "vtt", tmp_path, shift=-0.1)
+    assert str(err.value) == SHIFT_EARLIER_FAILED
+
+
+def test_extracted_track_delay_falls_back_to_ffmpeg(subs, media, tmp_path, monkeypatch):
+    [mkv] = convert([media / "clip.mp4", subs["utf8"]], "subtrack:mkv", tmp_path)
+    _refuse_parse(monkeypatch)
+    [srt] = convert([mkv], "subs:srt", tmp_path / "x", shift=2)
+    assert "00:00:02,2" in srt.read_text(encoding="utf-8")
+
+
+def test_shift_or_offset_matches_the_web():  # same case as web/tests/subtitles.test.ts
+    from umc.converters.subtitles import SHIFT_EARLIER_FAILED, shift_or_offset
+    from umc.core.errors import ConversionError
+
+    odd = "00:01.000 --> 00:02.000\nNo header\n"  # a VTT without WEBVTT
+    assert shift_or_offset(odd, "vtt", 2) == (odd, "vtt", 2)
+    with pytest.raises(ConversionError, match=SHIFT_EARLIER_FAILED):
+        shift_or_offset(odd, "vtt", -1)
+    assert shift_or_offset("WEBVTT\n\n00:01.000 --> 00:02.000\nok\n", "vtt", 2)[2] == 0

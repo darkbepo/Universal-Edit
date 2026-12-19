@@ -7,6 +7,7 @@ bundled DejaVu Sans font so it looks the same on every computer.
 
 from __future__ import annotations
 
+import logging
 import math
 import re
 import shutil
@@ -21,6 +22,8 @@ from umc.core.errors import ConversionError
 from umc.core.job import ConversionJob, unique_path
 from umc.core.options import opt
 from umc.tools import ffmpeg
+
+log = logging.getLogger(__name__)
 
 OUT_FORMATS = {"srt": "SRT", "vtt": "VTT", "ass": "ASS", "ttml": "TTML", "lrc": "LRC"}
 MUXER = {"srt": "srt", "vtt": "webvtt", "ass": "ass", "ttml": "ttml", "lrc": "lrc"}
@@ -226,22 +229,50 @@ def shift_text(text: str, fmt: str, seconds: float) -> tuple[str, str]:
     return formats.write(replace(doc, cues=cues), out), out
 
 
-def _normalise(f: DetectedFile, tmp: Path, o: SubtitleOptions) -> Path:
+SHIFT_EARLIER_FAILED = "This subtitle file couldn't be read closely enough to shift it earlier."
+
+
+def shift_or_offset(text: str, fmt: str, seconds: float) -> tuple[str, str, float]:
+    """``shift_text`` → (text, format, 0); a file our reader refuses (FFmpeg may still read it)
+    comes back unchanged with ``seconds`` left for FFmpeg's ``-itsoffset`` when it's a delay.
+    Moving earlier needs our reader (``-itsoffset`` re-bases to 0), so that refuses."""
+    try:
+        shifted, out = shift_text(text, fmt, seconds)
+        return shifted, out, 0.0
+    except ConversionError as exc:
+        if seconds > 0:
+            log.info("subtitles: shifting with FFmpeg instead: %s", exc)
+            return text, fmt, seconds
+        raise ConversionError(SHIFT_EARLIER_FAILED, details=str(exc)) from exc
+
+
+def _normalise(f: DetectedFile, tmp: Path, o: SubtitleOptions) -> tuple[Path, float]:
     """UTF-8 copy of a subtitle file with the right extension for FFmpeg's probe, already
-    shifted in time when asked."""
+    shifted in time when asked → (path, seconds still to shift with ``-itsoffset``)."""
     text = decode(f.path.read_bytes(), o.charset)
-    ext = f.ext
+    ext, offset = f.ext, 0.0
     if o.shift:
-        text, ext = shift_text(text, ext, o.shift)
+        text, ext, offset = shift_or_offset(text, ext, o.shift)
     out = tmp / f"in-{abs(hash(f.path))}.{ext}"
     out.write_text(text, encoding="utf-8", newline="\n")
-    return out
+    return out, offset
+
+
+def _offset_args(offset: float) -> list[str]:
+    return ["-itsoffset", f"{offset:.3f}"] if offset else []
 
 
 def _convert_sub(
-    src: Path, dest: Path, fmt: str, o: SubtitleOptions, job: ConversionJob, name: str
+    src: Path,
+    dest: Path,
+    fmt: str,
+    o: SubtitleOptions,
+    job: ConversionJob,
+    name: str,
+    offset: float = 0.0,
 ) -> None:
     args = [
+        *_offset_args(offset),
         "-i",
         str(src),
         "-map",
@@ -269,9 +300,9 @@ def _convert_sub(
 def _to_ass(
     sub: DetectedFile, tmp: Path, o: SubtitleOptions, job: ConversionJob, styled: bool
 ) -> Path:
-    src = _normalise(sub, tmp, o)
+    src, offset = _normalise(sub, tmp, o)
     ass = tmp / "subs.ass"
-    _convert_sub(src, ass, "ass", o, job, sub.name)
+    _convert_sub(src, ass, "ass", o, job, sub.name, offset)
     if styled and (sub.ext not in ("ass", "ssa") or o.restyle_ass):
         ass.write_text(restyle(ass.read_text(encoding="utf-8"), o), encoding="utf-8")
     return ass
@@ -308,17 +339,17 @@ class SubtitleConverter(Converter):
             for i, f in enumerate(job.files):
                 job.check_cancelled()
                 job.report(i / len(job.files), f"Converting {f.name}")
-                src = _normalise(f, Path(tmp), o)
+                src, offset = _normalise(f, Path(tmp), o)
                 dest = unique_path(job.output_dir_for(f.path), f.path.stem, fmt)
                 if fmt == "ass":
                     staged = Path(tmp) / "out.ass"
-                    _convert_sub(src, staged, "ass", o, job, f.name)
+                    _convert_sub(src, staged, "ass", o, job, f.name, offset)
                     text = staged.read_text(encoding="utf-8")
                     if f.ext not in ("ass", "ssa") or o.restyle_ass:
                         text = restyle(text, o)
                     dest.write_text(text, encoding="utf-8")
                 else:
-                    _convert_sub(src, dest, fmt, o, job, f.name)
+                    _convert_sub(src, dest, fmt, o, job, f.name, offset)
                 outputs.append(dest)
         job.report(1.0, "Done")
         return outputs
@@ -366,28 +397,40 @@ class SubtitleExtractConverter(Converter):
             for s in text:
                 tag = s.language or f"track{s.index + 1}"
                 dest = unique_path(job.output_dir_for(f.path), f"{f.path.stem}.{tag}", fmt)
-                args = [
-                    "-i",
-                    str(f.path),
-                    "-map",
-                    f"0:s:{s.index}",
-                    "-c:s",
-                    {"vtt": "webvtt", "srt": "subrip", "ass": "ass"}[fmt],
-                    "-f",
-                    MUXER[fmt],
-                    str(dest),
-                ]
-                ffmpeg.run_ffmpeg(
-                    args,
-                    total_seconds=0,
-                    progress=lambda _f: None,
-                    cancel_event=job.cancel_event,
-                    error_message=f"Couldn't extract subtitles from “{f.name}”.",
-                )
+
+                def extract(offset: float, f=f, s=s, dest=dest) -> None:
+                    args = [
+                        *_offset_args(offset),
+                        "-i",
+                        str(f.path),
+                        "-map",
+                        f"0:s:{s.index}",
+                        "-c:s",
+                        {"vtt": "webvtt", "srt": "subrip", "ass": "ass"}[fmt],
+                        "-f",
+                        MUXER[fmt],
+                        str(dest),
+                    ]
+                    ffmpeg.run_ffmpeg(
+                        args,
+                        total_seconds=0,
+                        progress=lambda _f: None,
+                        cancel_event=job.cancel_event,
+                        error_message=f"Couldn't extract subtitles from “{f.name}”.",
+                    )
+
+                extract(0.0)
                 if o.shift:  # shifted here: -itsoffset re-bases a negative shift to 0
                     raw = dest.read_text(encoding="utf-8", errors="replace")
-                    shifted, _ = shift_text(raw, fmt, o.shift)
-                    dest.write_text(shifted, encoding="utf-8", newline="\n")
+                    try:
+                        shifted, _, offset = shift_or_offset(raw, fmt, o.shift)
+                    except ConversionError:
+                        dest.unlink(missing_ok=True)
+                        raise
+                    if offset:
+                        extract(offset)  # our reader refused it: FFmpeg delays it instead
+                    else:
+                        dest.write_text(shifted, encoding="utf-8", newline="\n")
                 outputs.append(dest)
         job.report(1.0, "Done")
         return outputs
@@ -485,10 +528,10 @@ class SubtitleVideoConverter(Converter):
         meta = []
         for n, sub in enumerate(subs):
             job.report(0.05 * n / len(subs), f"Preparing {sub.name}")
-            src = _normalise(sub, root, o)
+            src, offset = _normalise(sub, root, o)
             fmt = "ass" if (container == "mkv" and sub.ext in ("ass", "ssa")) else "srt"
             staged = root / f"track{n}.{fmt}"
-            _convert_sub(src, staged, fmt, o, job, sub.name)
+            _convert_sub(src, staged, fmt, o, job, sub.name, offset)
             inputs += ["-i", str(staged)]
             maps += ["-map", f"{n + 1}:0"]
             lang = (

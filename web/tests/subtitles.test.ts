@@ -3,7 +3,7 @@ import { canonicalExt, familyOfExt } from "../src/core/detect";
 import { defaults } from "../src/core/options";
 import { targetsFor } from "../src/core/registry";
 import type { InputFile } from "../src/core/types";
-import { decode, guessLanguage, ISO639_2, restyle, shiftText, subtitleConverter } from "../src/converters/subtitles";
+import { decode, guessLanguage, ISO639_2, restyle, SHIFT_EARLIER_FAILED, shiftOrOffset, shiftText, subtitleConverter } from "../src/converters/subtitles";
 import py from "../../src/umc/converters/subtitles.py?raw";
 
 const file = (name: string): InputFile => {
@@ -30,6 +30,14 @@ describe("subtitles", () => {
     const srt = "1\n00:00:01,000 --> 00:00:02,500\nGone\n\n2\n00:00:02,000 --> 00:00:04,000\nCut short\n\n3\n00:00:05,000 --> 00:00:07,000\nKept\n";
     expect(await shiftText(srt, "srt", -3)).toEqual(["1\n00:00:00,000 --> 00:00:01,000\nCut short\n\n2\n00:00:02,000 --> 00:00:04,000\nKept\n", "srt"]);
     expect((await shiftText(srt, "srt", 1.5))[0]).toContain("00:00:02,500 --> 00:00:04,000\nGone");
+  });
+
+  it("leaves a delay to FFmpeg when our reader refuses the file, and refuses moving it earlier", async () => {
+    const odd = "00:01.000 --> 00:02.000\nNo header\n"; // a VTT without WEBVTT
+    expect(await shiftOrOffset(odd, "vtt", 2)).toEqual([odd, "vtt", 2]);
+    await expect(shiftOrOffset(odd, "vtt", -1)).rejects.toThrow(SHIFT_EARLIER_FAILED);
+    const [, , offset] = await shiftOrOffset("WEBVTT\n\n00:01.000 --> 00:02.000\nok\n", "vtt", 2);
+    expect(offset).toBe(0);
   });
 
   it("restyles only the Default style", () => {
