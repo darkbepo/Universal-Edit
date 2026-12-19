@@ -502,6 +502,9 @@ Key rules:
 - Editors ask before Save overwrites a file another program changed since it was opened /
   saved: `core/filemode.disk_stamp` at open / save, `changed_on_disk` in `save()` (code, data,
   subtitle and vector editors), asked through the page's `ask` so tests answer it.
+- An output folder that can't be made is a `ConversionError` (`job.output_dir_for`); the main
+  window checks `job.folder_problem` before starting. `_set_status(…, keep=True)` ("Cancelled.")
+  isn't replaced by the idle text until the files, format or mode change.
 - Saving through `tempfile.mkstemp` + `os.replace` makes the file private (0600): call
   `core/filemode.match_mode(tmp, target)` first (keeps the old file's mode, or the usual one).
 - Keep references to the worker and its QThread until `QThread.finished` (not the worker's
@@ -1393,6 +1396,7 @@ Logs: `%LOCALAPPDATA%\UniversalEdit\umc.log` (Windows),
       `python scripts/make_fileinfo_cases.py`; both strip only ASCII whitespace); the queue's
       `InputFile` gets a renamed `File` (like the photo form), so conversions use the new name.
       A browser can't rename on disk or set the date, and the card says so.
+      Both refuse a bare extension (".png" for r.png) and names over 255 UTF-8 bytes.
    15. Orbiting drop-zone badges (both apps): file-type badges (icon + type, own colour,
       dimmed to 62 %) on six tilted rings around the empty drop zone's text (two tipped nearly
       upright so badges also travel up and down; they're 0.56 the size to stay inside), smaller /
@@ -1469,7 +1473,7 @@ Logs: `%LOCALAPPDATA%\UniversalEdit\umc.log` (Windows),
          Self-test step "code editor".
          Review fixes: lines over `lexing.MAX_LINE_CHARS` (5000, minified code) aren't coloured;
          an edit's re-colouring stops after `CHUNK_LINES` blocks and the timer does the rest;
-         text is read with `code_view.raw_text` (`toPlainText()` turns no-break spaces into
+         text is read with `gui/plain_text.raw_text` (also the viewer's quick edits; `toPlainText()` turns no-break spaces into
          spaces); after saving, the chosen encoding / line endings are kept, not re-guessed;
          "Don't save" on leaving closes the tabs. `<script>` / `<style>` blocks inside HTML /
          Vue / Svelte (`lexing.EMBEDS`): Pygments' HTML lexer only colours them when the closing
@@ -1732,7 +1736,9 @@ Logs: `%LOCALAPPDATA%\UniversalEdit\umc.log` (Windows),
        FILE…` (format picker) → `single_instance` messages `quick` / `choose` →
        `AppController.quick_convert` → one `gui/quick_convert.QuickConvertWindow` (queue, one
        file at a time on `start_worker`, problems listed, "Open in Universal Edit" for the rest,
-       closes 5 s after success unless hovered). Windows (`shell_integration`): the verb keeps
+       closes 5 s after success unless hovered; `add` after a finished round starts a new list;
+       menus are per type, so `job_for` says "This video has no subtitles / sound to extract."
+       via `ffmpeg.stream_summary` when the track is missing). Windows (`shell_integration`): the verb keeps
        its key name `UniversalEdit.Convert` (MUIVerb "Quick Convert") with
        `ExtendedSubCommandsKey` → `Software\Classes\UniversalEdit.QuickConvert.<key>\shell\NN_…`
        (first "Open in Universal Edit…" + `CommandFlags` 0x40 separator; MultiSelectModel Player
@@ -1761,7 +1767,8 @@ Logs: `%LOCALAPPDATA%\UniversalEdit\umc.log` (Windows),
        (MRUList fixed) removed; keys Windows keeps (UCPD-protected .pdf …) → `--unregister`
        exit code `STUCK_EXIT` 3 → the uninstaller's [Code] says so. It also asks (default No)
        to delete `%LOCALAPPDATA%\UniversalEdit` + QSettings. Linux `tools/linux_integration.py`:
-       `set_default_viewer` (Settings switch; `~/.config/mimeapps.list` [Default Applications],
+       `set_default_viewer` (Settings switch, disabled with a note unless
+       `desktop_entry_installed()` — a source / pip run has no universal-edit.desktop; `~/.config/mimeapps.list` [Default Applications],
        earlier choices saved to `universal-edit-defaults.json`), `restore_defaults` (ours out of
        [Default Applications] / [Added Associations], earlier ones back), and `run_cli` for
        `--register` / `--unregister` without a registry; the .deb's prerm runs
