@@ -109,3 +109,37 @@ def test_csv_numbers_survive_a_danish_locale(tmp_path, monkeypatch):
     )
     rows = [[c.value for c in r] for r in openpyxl.load_workbook(out).active.iter_rows()]
     assert rows == [["a", "b"], [3.14, 1.5]]
+
+
+@needs_soffice
+def test_csv_export_uses_a_dot_in_a_danish_locale(tmp_path, monkeypatch):
+    import threading
+
+    import openpyxl
+
+    from umc.converters import document
+    from umc.tools import libreoffice
+
+    monkeypatch.setenv("LC_ALL", "da_DK.UTF-8")
+    monkeypatch.setenv("LANG", "da_DK.UTF-8")
+    wb = openpyxl.Workbook()
+    wb.active.append(["a", "b"])
+    wb.active.append([3.14, 1234.5])
+    src = tmp_path / "t.xlsx"
+    wb.save(src)
+    out = libreoffice.convert(
+        src,
+        "csv",
+        tmp_path / "t.csv",
+        cancel_event=threading.Event(),
+        export_filter=document._LO_CALC_EXPORT["csv"],
+    )
+    assert out.read_text(encoding="utf-8").splitlines()[1] == "3.14,1234.5"
+
+
+def test_csv_env_keeps_file_names_utf8(monkeypatch):
+    from umc.tools import libreoffice
+
+    monkeypatch.setenv("LC_ALL", "da_DK.UTF-8")
+    env = libreoffice.csv_env()
+    assert "LC_ALL" not in env and env["LC_CTYPE"] == "C.UTF-8"

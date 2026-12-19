@@ -282,6 +282,8 @@ import). Things that differ there:
 - Inno Setup `[Code]` comments are `{ … }`: a brace inside one (`{tmp}`) ends it early.
 - ubuntu-latest is Ubuntu 26.04 (FFmpeg 8): its mjpeg encoder refuses limited-range frames, so
   video-editor thumbnails are PNG. Check new FFmpeg JPEG output against it.
+- LibreOffice follows the system locale for CSV: import passes language 1033 (`document._CSV_TOKENS`),
+  export runs soffice with `LC_CTYPE=C.UTF-8` (`libreoffice.csv_env`), else Danish writes "3,14".
 - Missing tools: `tools/linux_packages.py` (tool → apt package; LibreDWG isn't packaged) — the tool
   dialog shows `sudo apt install …` + "Copy command" where `has_apt()`.
 - Snap / flatpak LibreOffice and flatpak Calibre (`tools/sandbox.py`): found via `/snap/bin` and the

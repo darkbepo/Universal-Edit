@@ -105,6 +105,17 @@ class _KeptProfile:
                 self.claim.unlink()
 
 
+def csv_env() -> dict[str, str]:
+    """Environment for writing CSV: LibreOffice's CSV export always uses the system locale's
+    decimal sign (the filter's language token doesn't change it), so a Danish desktop wrote
+    "3,14". LC_CTYPE=C.UTF-8 (with no LC_ALL to override it) makes it "3.14"; file names
+    stay UTF-8."""
+    env = dict(os.environ)
+    env.pop("LC_ALL", None)
+    env["LC_CTYPE"] = "C.UTF-8"
+    return env
+
+
 def convert(
     src: Path,
     out_ext: str,
@@ -145,6 +156,7 @@ def convert(
                 cancel_event=cancel_event,
                 timeout=timeout,
                 error_message=f"LibreOffice couldn't convert “{src.name}”.",
+                env=csv_env() if out_ext == "csv" else None,
             )
 
         with _lock, _KeptProfile(soffice) as kept:

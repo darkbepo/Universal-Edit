@@ -10,7 +10,7 @@ import sys
 import threading
 import time
 from collections import deque
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from pathlib import Path
 
 from umc.core.errors import ConversionCancelled, ConversionError
@@ -61,11 +61,13 @@ def run(
     error_message: str = "The conversion failed.",
     cwd: str | Path | None = None,
     finished_early: Callable[[], bool] | None = None,
+    env: Mapping[str, str] | None = None,
 ) -> str:
     """Run ``cmd``; stream stdout lines to ``on_stdout_line``; honour cancellation.
 
     ``finished_early`` (checked about once a second) can end a program whose work is done but
     which doesn't exit (an installer that hangs at the end): it is stopped and the run succeeds.
+    ``env`` replaces the child's environment (default: this process's).
 
     ``cmd`` may be a string on Windows for programs that parse their own command line
     (msiexec). Returns captured stderr. Raises :class:`ConversionError` on a non-zero exit code.
@@ -84,6 +86,7 @@ def run(
         encoding="utf-8",
         errors="replace",
         creationflags=_creationflags(),
+        env=dict(env) if env is not None else None,
         cwd=cwd,
     )
     stderr_tail: deque[str] = deque(maxlen=200)
