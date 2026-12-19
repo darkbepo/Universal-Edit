@@ -284,6 +284,17 @@ import). Things that differ there:
   video-editor thumbnails are PNG. Check new FFmpeg JPEG output against it.
 - Missing tools: `tools/linux_packages.py` (tool → apt package; LibreDWG isn't packaged) — the tool
   dialog shows `sudo apt install …` + "Copy command" where `has_apt()`.
+- Snap / flatpak LibreOffice and flatpak Calibre (`tools/sandbox.py`): found via `/snap/bin` and the
+  flatpak export launchers (Calibre runs `flatpak run --command=ebook-convert`). Their sandbox has
+  its own /tmp and a snap can't see hidden home folders, so input copy, output and the kept
+  LibreOffice profile go in `~/snap/<name>/common` / `~/.var/app/<id>/cache` (`sandbox.work_dir`).
+- `/tmp` is tmpfs (RAM) on Ubuntu 26.04: `paths.use_disk_temp()` (start of `app.main`) points
+  `tempfile` at `~/.cache/UniversalEdit/tmp` unless TMPDIR is set; programs we start keep their
+  own TMPDIR. `cleanup.temp_dirs()` sweeps it, the old /tmp and the sandbox folders. Use
+  `tempfile`, never a hard-coded "/tmp".
+- Audio: loudnorm hands on 192 kHz, so normalising pins the source rate (`audio.output_rate`);
+  Opus / MP3 / AC-3 only take some rates (`ALLOWED_RATES`). `ffmpeg.encoders()` raises
+  ToolMissingError when FFmpeg is missing and never caches a failure.
 - **Packaging (`build-linux.yml`, Actions → "Build Linux package"):** built in a
   `python:3.12-bookworm` container (Debian 12: glibc 2.36, FFmpeg 5.1 — the oldest supported;
   Ubuntu 22.04 was dropped, its FFmpeg 4.4 has no `-fps_mode` and writes rotations backwards),
