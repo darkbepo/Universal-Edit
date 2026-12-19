@@ -3,6 +3,8 @@
 // was quoted, like PyYAML's compose on the desktop); our own `resolve` decides each plain
 // scalar's kind, the same in both apps. Numbers keep their spelling (Num). Written by our own
 // block-style writer; a string is quoted only when `resolve` would read it back differently.
+// Comments, anchors / aliases (an alias becomes a copy), tags other than !!str (a !!str value
+// stays text and is written quoted) and << merge keys can't be kept: they are listed in `lost`.
 
 import { type Document, isAlias, isMap, isScalar, isSeq, type Node, parseAllDocuments } from "yaml";
 import { type Num, strip } from "./cells";
@@ -19,6 +21,11 @@ const NUMBER = new RegExp(
     "|[-+]?0x[0-9a-fA-F_]+|[-+]?0o[0-7_]+|[-+]?0b[01_]+" +
     "|[-+]?\\.(?:inf|Inf|INF)|\\.(?:nan|NaN|NAN))$",
 );
+
+export const STR_TAG = "tag:yaml.org,2002:str";
+const TEXT_TAGS = new Set(["!", STR_TAG]); // a scalar with one of these is text, whatever it says
+const SAME_TAGS = new Set(["tag:yaml.org,2002:map", "tag:yaml.org,2002:seq"]);
+export const ANCHORS = "anchors and aliases", TAGS = "tags", MERGES = "merge keys (<<)";
 
 export class YamlError extends Error {
   constructor(readonly line: number, message: string) {
@@ -51,19 +58,28 @@ export function parse(text: string): Parsed {
     if (e) throw new YamlError(e.linePos?.[0]?.line ?? 0, e.message.split("\n")[0].replace(/ at line \d+, column \d+:?$/, ""));
   }
   if (list.length > 1) throw new YamlError(0, "The file holds several YAML documents; the editor opens one");
-  const root = list.length ? nodeValue(list[0].contents as Node | null, list[0], 0) : null;
-  return { root, indent: detectIndent(text), startMarker: startsWithMarker(text), lost: lostParts(text) };
+  const found = new Set<string>();
+  const root = list.length ? nodeValue(list[0].contents as Node | null, list[0], 0, found) : null;
+  const lost = [...lostParts(text), ...[ANCHORS, TAGS, MERGES].filter((part) => found.has(part))];
+  return { root, indent: detectIndent(text), startMarker: startsWithMarker(text), lost };
 }
 
-function nodeValue(node: Node | null, doc: Document, depth: number): Value {
+function note(node: Node, found: Set<string>): void {
+  if (isAlias(node) || node.anchor) found.add(ANCHORS);
+  if (!isAlias(node) && node.tag !== undefined && !TEXT_TAGS.has(node.tag) && !SAME_TAGS.has(node.tag)) found.add(TAGS);
+}
+
+function nodeValue(node: Node | null, doc: Document, depth: number, found: Set<string>): Value {
   if (depth > MAX_DEPTH) throw new YamlError(0, `Nested too deeply (more than ${MAX_DEPTH} levels)`);
   if (node === null) return null;
-  if (isAlias(node)) return nodeValue((node.resolve(doc) ?? null) as Node | null, doc, depth + 1);
+  note(node, found);
+  if (isAlias(node)) return nodeValue((node.resolve(doc) ?? null) as Node | null, doc, depth + 1, found);
   if (isScalar(node)) {
     const text = String(node.value ?? "");
-    return node.type === "PLAIN" || node.type === undefined ? resolve(text) : text;
+    const plain = node.type === "PLAIN" || node.type === undefined;
+    return plain && !(node.tag !== undefined && TEXT_TAGS.has(node.tag)) ? resolve(text) : text;
   }
-  if (isSeq(node)) return node.items.map((x) => nodeValue(x as Node | null, doc, depth + 1));
+  if (isSeq(node)) return node.items.map((x) => nodeValue(x as Node | null, doc, depth + 1, found));
   const out = new Map<string, Value>();
   if (isMap(node)) {
     for (const pair of node.items) {
@@ -71,7 +87,9 @@ function nodeValue(node: Node | null, doc: Document, depth: number): Value {
       if (key !== null && !isScalar(key)) {
         throw new YamlError((key.range ? lineOf(doc, key.range[0]) : 0), "A key that is a list or a map can't be shown");
       }
-      out.set(key === null ? "" : String(key.value ?? ""), nodeValue(pair.value as Node | null, doc, depth + 1));
+      if (key !== null) note(key, found);
+      if (key !== null && key.type === "PLAIN" && key.value === "<<") found.add(MERGES);
+      out.set(key === null ? "" : String(key.value ?? ""), nodeValue(pair.value as Node | null, doc, depth + 1, found));
     }
   }
   return out;

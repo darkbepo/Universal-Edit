@@ -341,6 +341,9 @@ FILES += [
      "---\n# people\nversion: 2\npeople:\n  - name: Ann\n    age: 3\n    born: 2020-01-02\n"
      "    ok: yes\n    hex: 0x1F\n  - name: Bob\n    age: 10.50\n    note: '12'\n",
      [["set_cell", {"r": 1, "c": 1, "text": "11"}], ["sort_rows", {"c": 0, "descending": True}]]),
+    ("yaml anchors and tags", "yaml",
+     "- &base {name: Ann, n: !!str 123, k: !!int 5, t: ! 7}\n- <<: *base\n  name: Bob\n",
+     [["set_cell", {"r": 0, "c": 0, "text": "Cy"}]]),
     ("yaml untouched", "yaml", "a: 1   # kept\nb: [x, y]\n", []),
     ("yaml typing", "yaml", "- a: x\n", [["insert_rows", {"at": 1}],
      ["set_cell", {"r": 1, "c": 0, "text": "'yes"}], ["insert_column", {"at": 1, "name": "b.c"}],
@@ -533,6 +536,7 @@ def main() -> None:
                 "text": text,
                 "steps": steps,
                 "doc": [enc_sheet(s) for s in opened.doc.sheets],
+                "lost": list(opened.lost),
                 "saved": io.to_bytes(opened, doc).decode("utf-8"),
             }
         )

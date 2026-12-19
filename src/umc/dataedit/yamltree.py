@@ -7,7 +7,9 @@ spelling (``Num``), so nothing is rounded when the file is written back. Boolean
 PyYAML (YAML 1.1: yes / no / on / off too), as the data converter does.
 
 Written by our own block-style writer with the file's indentation; a string is quoted only
-when ``resolve`` would read it back as something else. Comments can't be kept."""
+when ``resolve`` would read it back as something else. Comments, anchors / aliases (an alias
+becomes a copy), tags other than ``!!str`` (a ``!!str`` value stays text and is written quoted)
+and ``<<`` merge keys can't be kept: they are listed in ``Parsed.lost``."""
 
 from __future__ import annotations
 
@@ -29,6 +31,10 @@ _NUMBER = re.compile(
     r"|[-+]?0x[0-9a-fA-F_]+|[-+]?0o[0-7_]+|[-+]?0b[01_]+"
     r"|[-+]?\.(?:inf|Inf|INF)|\.(?:nan|NaN|NAN)"
 )
+STR_TAG = "tag:yaml.org,2002:str"
+_TEXT_TAGS = frozenset({"!", STR_TAG})  # a scalar with one of these is text, whatever it says
+_SAME_TAGS = frozenset({"tag:yaml.org,2002:map", "tag:yaml.org,2002:seq"})
+ANCHORS, TAGS, MERGES = "anchors and aliases", "tags", "merge keys (<<)"
 
 
 class YamlError(ValueError):
@@ -63,8 +69,9 @@ def parse(text: str) -> Parsed:
     """Raises YamlError (several documents, odd keys, the library's own complaints)."""
     import yaml
 
+    loader = _loader()
     try:
-        docs = list(yaml.compose_all(text, Loader=yaml.SafeLoader))
+        docs = list(yaml.compose_all(text, Loader=loader))
     except yaml.MarkedYAMLError as exc:
         mark = exc.problem_mark or exc.context_mark
         raise YamlError(mark.line + 1 if mark else 0, exc.problem or "Not valid YAML") from exc
@@ -72,25 +79,68 @@ def parse(text: str) -> Parsed:
         raise YamlError(0, str(exc)) from exc
     if len(docs) > 1:
         raise YamlError(0, "The file holds several YAML documents; the editor opens one")
-    root = _node(docs[0], 0) if docs else None
-    return Parsed(root, detect_indent(text), _starts_with_marker(text), lost_parts(text))
+    found: set[str] = set()
+    root = _node(docs[0], 0, found) if docs else None
+    lost = lost_parts(text) + [part for part in (ANCHORS, TAGS, MERGES) if part in found]
+    return Parsed(root, detect_indent(text), _starts_with_marker(text), lost)
 
 
-def _node(node: Any, depth: int) -> Any:
+_LOADER: Any = None
+
+
+def _loader() -> Any:
+    """SafeLoader noting on each node whether the file gave it an anchor / alias or a tag
+    (PyYAML's nodes only keep the resolved tag)."""
+    global _LOADER
+    if _LOADER is None:
+        import yaml
+
+        class Loader(yaml.SafeLoader):
+            def compose_node(self, parent: Any, index: Any) -> Any:
+                event = self.peek_event()
+                alias = isinstance(event, yaml.AliasEvent)
+                anchor = getattr(event, "anchor", None) is not None
+                tag = None if alias else getattr(event, "tag", None)
+                node = super().compose_node(parent, index)
+                if alias or anchor:
+                    node.umc_anchor = True
+                if tag is not None:
+                    node.umc_tag = tag
+                return node
+
+        _LOADER = Loader
+    return _LOADER
+
+
+def _node(node: Any, depth: int, found: set[str]) -> Any:
     import yaml
 
     if depth > MAX_DEPTH:
         raise YamlError(0, f"Nested too deeply (more than {MAX_DEPTH} levels)")
+    _note(node, found)
     if isinstance(node, yaml.ScalarNode):
-        return resolve(node.value) if node.style is None else node.value
+        if node.style is None and getattr(node, "umc_tag", None) not in _TEXT_TAGS:
+            return resolve(node.value)
+        return node.value
     if isinstance(node, yaml.SequenceNode):
-        return [_node(x, depth + 1) for x in node.value]
+        return [_node(x, depth + 1, found) for x in node.value]
     out: dict[str, Any] = {}
     for key, value in node.value:
         if not isinstance(key, yaml.ScalarNode):
             raise YamlError(key.start_mark.line + 1, "A key that is a list or a map can't be shown")
-        out[key.value] = _node(value, depth + 1)
+        _note(key, found)
+        if key.value == "<<" and key.style is None:
+            found.add(MERGES)
+        out[key.value] = _node(value, depth + 1, found)
     return out
+
+
+def _note(node: Any, found: set[str]) -> None:
+    if getattr(node, "umc_anchor", False):
+        found.add(ANCHORS)
+    tag = getattr(node, "umc_tag", None)
+    if tag is not None and tag not in _TEXT_TAGS | _SAME_TAGS:
+        found.add(TAGS)
 
 
 def _starts_with_marker(text: str) -> bool:

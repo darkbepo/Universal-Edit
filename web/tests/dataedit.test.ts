@@ -135,6 +135,7 @@ describe("files", () => {
     it(c.name, () => {
       const opened = openBytes(enc(c.text), c.ext);
       expect(plain(opened.doc.sheets)).toEqual(c.doc);
+      expect([...opened.lost]).toEqual(c.lost);
       let doc = opened.doc;
       for (const [op, a] of c.steps) {
         const out = apply(doc.sheets[0], op, a) as any;

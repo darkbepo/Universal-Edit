@@ -1439,6 +1439,7 @@
      "tree": false
     }
    ],
+   "lost": [],
    "saved": "\ufeffname;age\r\n\"Ann\";3\r\nBob;10\r\n"
   },
   {
@@ -1483,6 +1484,7 @@
      "tree": false
     }
    ],
+   "lost": [],
    "saved": "name;age\r\nCy;2\r\nAnn;3\r\nBob;10\r\nDee;\r\n"
   },
   {
@@ -1523,6 +1525,7 @@
      "tree": false
     }
    ],
+   "lost": [],
    "saved": "item\nitem10\nItem2\nitem1\nb\n"
   },
   {
@@ -1557,6 +1560,7 @@
      "tree": false
     }
    ],
+   "lost": [],
    "saved": "\"a\",\"b\"\n\"1\",\"x,y\"\n"
   },
   {
@@ -1603,6 +1607,7 @@
      "tree": false
     }
    ],
+   "lost": [],
    "saved": "new,\na,b\n1,2\n"
   },
   {
@@ -1658,6 +1663,7 @@
      "tree": false
     }
    ],
+   "lost": [],
    "saved": "first,column3\n1,\"multi\nline\"\n"
   },
   {
@@ -1699,6 +1705,7 @@
      "tree": false
     }
    ],
+   "lost": [],
    "saved": "a\tb\n\t\n\t"
   },
   {
@@ -1739,6 +1746,7 @@
      "tree": false
     }
    ],
+   "lost": [],
    "saved": "a,b\nbird,dog\nbird,catalog\n"
   },
   {
@@ -1788,6 +1796,7 @@
      "tree": true
     }
    ],
+   "lost": [],
    "saved": "[\n  {\n    \"name\": \"A\",\n    \"n\": 1.0,\n    \"big\": 12345678901234567890\n  },\n  {\n    \"name\": \"Bee\",\n    \"n\": 2e3\n  }\n]\n"
   },
   {
@@ -1845,6 +1854,7 @@
      "tree": true
     }
    ],
+   "lost": [],
    "saved": "{\"library\":{\"name\":\"x\",\"book\":[{\"t\":\"A\",\"a\":{\"x\":1},\"tags\":[3,4]},{\"t\":\"B\",\"a\":{\"x\":7},\"tags\":[1,2]}]}}"
   },
   {
@@ -1908,6 +1918,7 @@
      "tree": true
     }
    ],
+   "lost": [],
    "saved": "[\n\t{\n\t\t\"a\": \"1\",\n\t\t\"b\": \"true\"\n\t},\n\t{\n\t\t\"a\": null,\n\t\t\"c\": {\n\t\t\t\"d\": \"x\"\n\t\t}\n\t}\n]\n"
   },
   {
@@ -1946,6 +1957,7 @@
      "tree": true
     }
    ],
+   "lost": [],
    "saved": "{\"tags\":[3,\"a\",\"b\"]}\n"
   },
   {
@@ -1990,6 +2002,7 @@
      "tree": true
     }
    ],
+   "lost": [],
    "saved": "{\"name\":\"Ann\",\"age\":4,\"keys\":{\"10\":1,\"2\":2}}\n"
   },
   {
@@ -2022,6 +2035,7 @@
      "tree": true
     }
    ],
+   "lost": [],
    "saved": "\"other\""
   },
   {
@@ -2058,6 +2072,7 @@
      "tree": true
     }
    ],
+   "lost": [],
    "saved": "[{\"s\":\"a\\u0001\\\"b\\\\ \u00e9 \ud83d\ude00 \\ud800 /\",\"n\":2}]"
   },
   {
@@ -2090,6 +2105,7 @@
      "tree": true
     }
    ],
+   "lost": [],
    "saved": "[{\"s\":\"tab\\there\"}]"
   },
   {
@@ -2129,6 +2145,7 @@
      "tree": true
     }
    ],
+   "lost": [],
    "saved": "[{\"a\":1}]\n"
   },
   {
@@ -2167,6 +2184,7 @@
      "tree": true
     }
    ],
+   "lost": [],
    "saved": "[{\"a\":3,\"b\":5}]"
   },
   {
@@ -2238,7 +2256,89 @@
      "tree": true
     }
    ],
+   "lost": [
+    "comments"
+   ],
    "saved": "---\nversion: 2\npeople:\n  - name: Bob\n    age: 11\n    note: \"12\"\n  - name: Ann\n    age: 3\n    born: 2020-01-02\n    ok: true\n    hex: 0x1F\n"
+  },
+  {
+   "name": "yaml anchors and tags",
+   "ext": "yaml",
+   "text": "- &base {name: Ann, n: !!str 123, k: !!int 5, t: ! 7}\n- <<: *base\n  name: Bob\n",
+   "steps": [
+    [
+     "set_cell",
+     {
+      "r": 0,
+      "c": 0,
+      "text": "Cy"
+     }
+    ]
+   ],
+   "doc": [
+    {
+     "name": "Sheet1",
+     "columns": [
+      "name",
+      "n",
+      "k",
+      "t",
+      "<<.name",
+      "<<.n",
+      "<<.k",
+      "<<.t"
+     ],
+     "rows": [
+      [
+       "Ann",
+       "123",
+       {
+        "num": "5"
+       },
+       "7",
+       {
+        "missing": true
+       },
+       {
+        "missing": true
+       },
+       {
+        "missing": true
+       },
+       {
+        "missing": true
+       }
+      ],
+      [
+       "Bob",
+       {
+        "missing": true
+       },
+       {
+        "missing": true
+       },
+       {
+        "missing": true
+       },
+       "Ann",
+       "123",
+       {
+        "num": "5"
+       },
+       "7"
+      ]
+     ],
+     "typed": true,
+     "header": true,
+     "tree": true
+    }
+   ],
+   "lost": [
+    "anchors and aliases",
+    "tags",
+    "merge keys (<<)"
+   ],
+   "saved": "- name: Cy\n  n: \"123\"\n  k: 5\n  t: \"7\"\n- name: Bob\n  <<:\n    name: Ann\n    n: \"123\"\n    k: 5\n    t: \"7\"\n"
   },
   {
    "name": "yaml untouched",
@@ -2263,6 +2363,9 @@
      "header": true,
      "tree": true
     }
+   ],
+   "lost": [
+    "comments"
    ],
    "saved": "a: 1   # kept\nb: [x, y]\n"
   },
@@ -2317,6 +2420,7 @@
      "tree": true
     }
    ],
+   "lost": [],
    "saved": "- a: x\n  b:\n    c:\n      - 1\n      - 2\n- a: \"yes\"\n"
   },
   {
@@ -2356,6 +2460,7 @@
      "tree": true
     }
    ],
+   "lost": [],
    "saved": "- a: 1\n"
   },
   {
@@ -2419,6 +2524,7 @@
      "tree": true
     }
    ],
+   "lost": [],
    "saved": "<?xml version=\"1.0\"?>\n<library>\n    <book id=\"1\">\n        <t>A2</t>\n    </book>\n    <book id=\"2\">\n        <t>B &amp; C</t>\n        <n>1.0</n>\n    </book>\n    <book id=\"3\"/>\n</library>\n"
   },
   {
@@ -2460,6 +2566,7 @@
      "tree": true
     }
    ],
+   "lost": [],
    "saved": "<r><i a=\"2\">y</i><i a=\"1\">x</i></r>"
   },
   {
@@ -2495,6 +2602,7 @@
      "tree": true
     }
    ],
+   "lost": [],
    "saved": "<r><i>one</i><i>2 &lt; 3</i></r>\n"
   }
  ],

@@ -190,6 +190,7 @@ def test_letters() -> None:
 def test_files(case) -> None:
     opened = io.open_bytes(case["text"].encode("utf-8"), case["ext"])
     assert [enc_sheet(s) for s in opened.doc.sheets] == case["doc"]
+    assert list(opened.lost) == case["lost"]
     doc = opened.doc
     for op, a in case["steps"]:
         doc = table.with_sheet(doc, 0, dec_sheet(_step(doc.sheets[0], op, a)))
