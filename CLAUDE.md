@@ -499,6 +499,9 @@ Key rules:
 - Never overwrite an existing output file silently — auto-suffix (`name (1).ext`) or ask.
   A failed / cancelled run removes its half-written output (file or folder), like
   `document_images._render`.
+- Editors ask before Save overwrites a file another program changed since it was opened /
+  saved: `core/filemode.disk_stamp` at open / save, `changed_on_disk` in `save()` (code, data,
+  subtitle and vector editors), asked through the page's `ask` so tests answer it.
 - Saving through `tempfile.mkstemp` + `os.replace` makes the file private (0600): call
   `core/filemode.match_mode(tmp, target)` first (keeps the old file's mode, or the usual one).
 - Keep references to the worker and its QThread until `QThread.finished` (not the worker's
@@ -944,6 +947,10 @@ Logs: `%LOCALAPPDATA%\UniversalEdit\umc.log` (Windows),
       any document format; parts the editor can't keep (headers, comments, …) are listed in a
       notice before they are lost. Self-test step "document editor".
       Not yet: PDF editing, headers / footers, comments, tracked changes, zoom.
+      TXT keeps its encoding / BOM / line endings / missing final break (`OpenedDocument.
+      text_file` → `SaveContent.text_file`, `codeedit.textfile`; UTF-8 + a notice when a letter
+      doesn't fit; web the same). Saving over a DOCX keeps its headers (template), so the page
+      drops `W_HEADERS` from its warnings there. Typing at a link's end doesn't extend it.
    7b. ✅ Document editor on the website — plan `docs/superpowers/plans/2026-11-11-web-document-editor.md`:
       same features and shortcuts; ProseMirror (MIT) page in `web/src/ui/doceditor/`, logic in
       `web/src/doceditor/` (own DOCX reader / writer, markdown-it, the same HTML subset — byte-identical
@@ -1312,6 +1319,8 @@ Logs: `%LOCALAPPDATA%\UniversalEdit\umc.log` (Windows),
       save, Save writes the project (desktop `_save_target` fmt "umcaudio", web `project`), Save
       as exports the mix as before. Tests `tests/test_audioedit_project.py`,
       `web/tests/audioedit-project.test.ts`, GUI + e2e round trips.
+      The clipboard remembers its sample rate (`clipboard_rate` / `clipboardRate`): pasting into
+      a sound at another rate resamples it first (desktop `_paste_resampled` on the change thread).
    14. Properties mode (both apps), step 1 = read-only "About this file" — spec
       `docs/superpowers/specs/2026-11-12-properties-design.md`. Model `properties/` (desktop, no
       Qt) ↔ `web/src/properties/`: each app reads a file with its own engines into the same plain
@@ -1577,6 +1586,10 @@ Logs: `%LOCALAPPDATA%\UniversalEdit\umc.log` (Windows),
           e2e `e2e/vectoreditor.spec.ts`. Also fixed: Convert / Properties now ask about unsaved
           changes in the data editor (and Convert in the code editor) too. The vector editor is
           complete; `WEB_LATER` is empty again.
+          Multi-line text (Dec 2026): `doc.text_lines` / `textLines` = a text made only of line
+          tspans (`sodipodi:role="line"` or own x / y); the text box shows `text_value` (lines
+          joined by "\n") and `set_text` edits line by line (tspan attributes kept, new lines
+          copy the last one one step down, a line break in a one-line text makes line tspans).
     2. Font editor (`font`): font names / metadata, letter spacing (side bearings, kerning
        pairs), glyph preview; fontTools on the desktop, HarfBuzz / own tables on the web.
     3. ✅ Subtitle editor (`subtitle`, both apps; spec
@@ -1596,6 +1609,8 @@ Logs: `%LOCALAPPDATA%\UniversalEdit\umc.log` (Windows),
        self-test step. Web `ui/subtitleeditor/page.ts`: virtual list (only visible `.sub-row`s,
        `ROW_PX`), `<video>` + `.sub-caption`, `window.__subeditor` with `?e2e` (`showAt(ms)`
        because headless Chromium may not decode the clip); e2e `e2e/subtitleeditor.spec.ts`.
+       Override blocks typed into SRT (`{\an8}`, `{\pos(…)}`) stay for ASS / SRT, are removed
+       for VTT / LRC (`\an4…9` → the VTT cue setting `line:50%` / `line:0`, `vtt_line`).
     4. ✅ Data editor (`data`, both apps; spec `docs/superpowers/specs/2026-11-22-data-editor-design.md`):
        CSV / TSV / JSON / XML / YAML / XLSX as an editable table (add / remove rows and columns,
        sort, find), saved back in the same format (Save as through the data converter).
@@ -1630,6 +1645,13 @@ Logs: `%LOCALAPPDATA%\UniversalEdit\umc.log` (Windows),
           non-empty names, no header switch, blank = MISSING; spreadsheets blank = null and may
           repeat names. `Opened.lost` lists what an edited save drops (comments …). XLSX can't
           be made new (Save as goes through the converter).
+          Review fixes (Dec 2026): `Sheet.lines` = the file row each line came from (header first,
+          0 = added; None = in order), kept by insert / delete / sort / header switch; Excel
+          saving moves each row's cells, height and style with it, points this sheet's formula
+          references at the moved rows (`RowMap`, deleted → `#REF!`), writes shared formulas out
+          per cell, and sets `fullCalcOnLoad="1"` in workbook.xml whenever a sheet changed. YAML
+          `!!str` / `!` values stay text; anchors / aliases, other tags and `<<` merge keys go
+          into `Opened.lost` (the save question).
        3. ✅ Desktop page (add-on "data", `gui/dataeditor/`): `DataEditorPage` (top bar, tool row,
           `_CellBox` edit box above the grid — Enter keeps, Shift+Enter new line, Esc puts back;
           `QTableView` over `SheetModel`, cells with a line break aren't edited in place; sheet
