@@ -327,10 +327,94 @@ def test_extract_here_and_to(qtbot, viewer, zipped, tmp_path):
 def test_drag_out_unpacks_the_selection(qtbot, viewer, zipped):
     viewer.open_path(zipped)
     _listed(qtbot, viewer)
-    files = viewer.archive.drag_files(["photos", "top.txt"])
+    names = ["photos", "top.txt"]
+    viewer.archive.prepare_drag(names)
+    qtbot.waitUntil(lambda: viewer.archive.drag_ready(names) is not None, timeout=10000)
+    files = viewer.archive.drag_ready(names)
     assert sorted(p.name for p in files) == ["photos", "top.txt"]
     assert (files[0] if files[0].is_dir() else files[1]).joinpath("2024", "a.txt").is_file()
     assert all(p.is_relative_to(viewer._preview_dir) for p in files)
+    assert viewer.archive.note.text() == ""  # unpacked ahead of a drag: nothing said
+
+
+def test_a_press_on_the_selection_gets_it_ready_and_the_drag_starts_at_once(qtbot, viewer, zipped):
+    from PySide6.QtCore import Qt
+
+    viewer.open_path(zipped)
+    _listed(qtbot, viewer)
+    lst = viewer.archive.list
+    dragged = []
+    lst.exec_drag = dragged.append
+    _select(viewer, "top.txt")
+    item = next(
+        lst.topLevelItem(i)
+        for i in range(lst.topLevelItemCount())
+        if lst.topLevelItem(i).text(0) == "top.txt"
+    )
+    qtbot.mousePress(
+        lst.viewport(), Qt.MouseButton.LeftButton, pos=lst.visualItemRect(item).center()
+    )
+    qtbot.mouseRelease(
+        lst.viewport(), Qt.MouseButton.LeftButton, pos=lst.visualItemRect(item).center()
+    )
+    qtbot.waitUntil(lambda: viewer.archive.drag_ready(["top.txt"]) is not None, timeout=10000)
+    lst.startDrag(Qt.DropAction.CopyAction)  # no waiting inside the drag: it starts with the file
+    assert [p.name for p in dragged[0]] == ["top.txt"]
+    assert dragged[0][0].read_text() == "top"
+
+
+def test_a_drag_of_something_not_ready_gets_it_ready_for_the_next(
+    qtbot, viewer, zipped, monkeypatch
+):
+    from PySide6.QtCore import Qt
+
+    from umc.gui.viewer import archive_view
+
+    monkeypatch.setattr(archive_view, "PREPARE_ON_PRESS", 0)  # "big": nothing on press
+    viewer.open_path(zipped)
+    _listed(qtbot, viewer)
+    lst = viewer.archive.list
+    dragged = []
+    lst.exec_drag = dragged.append
+    _select(viewer, "photos")
+    viewer.archive.prepare_on_press()
+    assert viewer.archive._prep is None
+    lst.startDrag(Qt.DropAction.CopyAction)
+    assert dragged == []  # not ready: no drag, it's being got ready
+    qtbot.waitUntil(lambda: "drag it out again" in viewer.archive.note.text(), timeout=10000)
+    lst.startDrag(Qt.DropAction.CopyAction)
+    assert [p.name for p in dragged[0]] == ["photos"]
+    # the archive changes (or is read again): what was unpacked isn't offered any more
+    viewer.archive._load("")
+    assert viewer.archive.drag_ready(["photos"]) is None
+    _idle(qtbot, viewer)
+
+
+def test_drag_from_a_locked_archive_asks_for_the_password(qtbot, viewer, tree_src, tmp_path):
+    from PySide6.QtCore import Qt
+
+    folder = tmp_path / "locked"
+    folder.mkdir()
+    a = _make(tree_src, folder / "secret.zip", "zip", password="pw")
+    asked = []
+    viewer.archive.ask_password = lambda text: asked.append(text) or "pw"
+    viewer.open_path(a)
+    _listed(qtbot, viewer)
+    lst = viewer.archive.list
+    dragged = []
+    lst.exec_drag = dragged.append
+    _select(viewer, "top.txt")
+    viewer.archive.prepare_on_press()  # the password isn't asked for a mere press
+    prep = viewer.archive._prep
+    qtbot.waitUntil(lambda: prep.error is not None or prep.files is not None, timeout=10000)
+    if viewer.archive.password:  # (the listing already asked)
+        pytest.skip("this archive's listing needed the password")
+    assert asked == []
+    lst.startDrag(Qt.DropAction.CopyAction)  # a real drag attempt asks
+    assert len(asked) == 1 and dragged == []
+    qtbot.waitUntil(lambda: viewer.archive.drag_ready(["top.txt"]) is not None, timeout=10000)
+    lst.startDrag(Qt.DropAction.CopyAction)
+    assert dragged[0][0].read_text() == "top"
 
 
 def test_drop_in_add_and_delete(qtbot, viewer, zipped, tmp_path):

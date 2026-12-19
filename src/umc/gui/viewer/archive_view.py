@@ -19,7 +19,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from PySide6.QtCore import QEventLoop, QMimeData, QObject, QSize, Qt, QTimer, QUrl, Signal
+from PySide6.QtCore import QMimeData, QObject, QSize, Qt, QUrl, Signal
 from PySide6.QtGui import QDrag, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -32,7 +32,6 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QMenu,
     QProgressBar,
-    QProgressDialog,
     QPushButton,
     QTreeWidget,
     QTreeWidgetItem,
@@ -51,6 +50,9 @@ log = logging.getLogger(__name__)
 PATH_ROLE = Qt.ItemDataRole.UserRole  # the entry's full name inside the archive
 DIR_ROLE = Qt.ItemDataRole.UserRole + 1
 _counter = itertools.count(1)
+# A press on the selection unpacks it ahead of a drag when it's at most this big (unpacked);
+# bigger ones start unpacking when a drag is tried ("drag again when ready").
+PREPARE_ON_PRESS = 256 * 1024 * 1024
 
 
 def fmt_size(n: int) -> str:
@@ -100,6 +102,35 @@ class Job(QObject):
             self.progress.emit(self.fraction)
 
 
+class DragPrep(QObject):
+    """Files of the selection being unpacked for a drag out (``files`` once done)."""
+
+    done = Signal(object)  # itself, on the GUI thread
+    progressed = Signal(object)
+
+    def __init__(self, key: tuple, names: list[str], dest: Path, job: Job) -> None:
+        super().__init__()
+        self.key = key
+        self.names = names
+        self.dest = dest
+        self.job = job
+        self.wanted = False  # a drag was tried: show progress / problems
+        self.files: list[Path] | None = None
+        self.error: object | None = None
+        job.finished.connect(self._finished)  # bound methods: run on the GUI thread
+        job.progress.connect(self._progress)
+
+    def _progress(self, _fraction: float) -> None:
+        self.progressed.emit(self)
+
+    def _finished(self, ok: bool, result: object) -> None:
+        if ok:
+            self.files = [p for n in self.names if (p := self.dest / n.rsplit("/", 1)[-1]).exists()]
+        else:
+            self.error = result
+        self.done.emit(self)
+
+
 class EntryList(QTreeWidget):
     """The files and folders of one folder inside the archive, draggable both ways."""
 
@@ -125,14 +156,27 @@ class EntryList(QTreeWidget):
         for col in (1, 2, 3):
             header.setSectionResizeMode(col, QHeaderView.ResizeMode.ResizeToContents)
 
-    # dragging out
+    # dragging out: the files must exist before the drag starts, and the drag must start at
+    # once (on Wayland a drag begun after a wait is refused: its press is no longer current).
+    # So a press on the selection unpacks it in the background (small ones) and a drag offers
+    # what is ready; a drag of something not ready yet starts getting it ready instead.
+    def mousePressEvent(self, event) -> None:  # noqa: N802
+        super().mousePressEvent(event)
+        if event.button() == Qt.MouseButton.LeftButton:
+            item = self.itemAt(event.position().toPoint())
+            if item is not None and item.isSelected():
+                self.page.prepare_on_press()
+
     def startDrag(self, _actions) -> None:  # noqa: N802
         paths = self.page.selected()
         if not paths:
             return
-        files = self.page.drag_files(paths)
-        if not files:
-            return
+        files = self.page.request_drag(paths)
+        if files:
+            self.exec_drag(files)
+
+    def exec_drag(self, files: list[Path]) -> None:
+        """Tests replace this (offscreen Qt can't run a real drag)."""
         mime = QMimeData()
         mime.setUrls([QUrl.fromLocalFile(str(p)) for p in files])
         drag = QDrag(self)
@@ -197,6 +241,7 @@ class ArchiveView(QWidget):
         self._old_jobs: list[Job] = []
         self._job_done: Callable[[bool, Any], None] | None = None
         self._unpacked: dict[str, Path] = {}  # name inside → file previewed (this archive)
+        self._prep: DragPrep | None = None  # the selection unpacked for dragging out
         self._last_output: Path | None = None
         # set by the viewer: questions go through its ask (tests replace that)
         self.asker: Callable[[str, tuple[str, ...]], str] | None = None
@@ -312,6 +357,7 @@ class ArchiveView(QWidget):
         self._load()
 
     def _load(self, keep_folder: str = model.ROOT) -> None:
+        self._drop_prep()  # (re)reading: files unpacked for a drag may be out of date
         path, ext, password = self.path, self.ext, self.password
         assert path is not None
 
@@ -560,6 +606,7 @@ class ArchiveView(QWidget):
     def shutdown(self) -> None:
         """The window closes: stop what runs (a change in progress leaves the archive as it
         was)."""
+        self._drop_prep()
         if self.job is not None:
             job = self.job
             job.cancel.set()
@@ -667,67 +714,131 @@ class ArchiveView(QWidget):
             quiet=True,
         )
 
-    def drag_files(self, names: list[str]) -> list[Path]:
-        """Unpack ``names`` (selected in the folder shown) for a drag out; returns the top-level
-        files / folders to hand over. Waits here (with a progress window for big ones)."""
-        if self.path is None or self.tree is None or self.busy():
-            return []
-        path, ext, password, strip = self.path, self.ext, self.password, self.folder
-        dest = self.temp_root() / f"d{next(_counter)}"
-        while True:
+    # ------------------------------------------------------------ dragging out
+    def _drag_key(self, names: list[str]) -> tuple:
+        return (str(self.path), self.folder, tuple(names))
+
+    def prepare_on_press(self) -> None:
+        """A press on the selection: unpack it now if it's small, so a drag can start at once."""
+        names = self.selected()
+        if not names or self.tree is None or self.busy():
+            return
+        if self.tree.size_of(names) <= PREPARE_ON_PRESS:
+            self.prepare_drag(names)
+
+    def prepare_drag(self, names: list[str], wanted: bool = False) -> DragPrep | None:
+        """Unpack ``names`` (in the folder shown) into the viewer's temporary folder in the
+        background; ``wanted``: the user tried to drag them, so progress and problems show."""
+        if self.path is None or self.tree is None or not names:
+            return None
+        key = self._drag_key(names)
+        prep = self._prep
+        if prep is None or prep.key != key:
+            self._drop_prep()
+            path, ext, password, strip = self.path, self.ext, self.password, self.folder
+            dest = self.temp_root() / f"d{next(_counter)}"
             job = Job(
-                lambda progress, cancel, password=password: engine.extract(
+                lambda progress, cancel: engine.extract(
                     path, ext, dest, password, progress, cancel, only=names, strip=strip
                 )
             )
-            ok, result = self._wait_for(job)
-            if ok:
-                break
-            if isinstance(result, engine.PasswordNeeded):
-                password_given = self.ask_password(
-                    "That password didn't work. Try again:"
-                    if password
-                    else f"“{path.name}” is password-protected. Password:"
-                )
-                if not password_given:
-                    return []
-                self.password = password = password_given
-                continue
-            if not isinstance(result, ConversionCancelled):
-                plain = isinstance(result, ConversionError)
-                self._set_note(str(result) if plain else "Couldn't get the files ready.")
-            return []
-        return [p for n in names if (p := dest / n.rsplit("/", 1)[-1]).exists()]
+            prep = DragPrep(key, list(names), dest, job)
+            prep.done.connect(self._on_drag_prepared)
+            prep.progressed.connect(self._on_drag_progress)
+            self._prep = prep
+            job.start()
+        if wanted and not prep.wanted:
+            prep.wanted = True
+            if prep.files is None and prep.error is None:
+                self._on_drag_progress(prep)
+        return prep
 
-    def _wait_for(self, job: Job) -> tuple[bool, object]:
-        """Run ``job`` and wait for it here, the window still repainting; a progress window
-        with Cancel appears when it takes a moment."""
-        dialog = QProgressDialog("Getting the files ready…", "Cancel", 0, 1000, self)
-        dialog.setWindowTitle(branding.APP_NAME)
-        dialog.setMinimumDuration(400)
-        dialog.setWindowModality(Qt.WindowModality.WindowModal)
-        dialog.setAutoClose(False)
-        dialog.setAutoReset(False)
-        dialog.canceled.connect(job.cancel.set)
-        loop = QEventLoop()
-        timer = QTimer(interval=30)
+    def drag_ready(self, names: list[str]) -> list[Path] | None:
+        """The unpacked files for ``names`` if they're ready (top-level files / folders)."""
+        prep = self._prep
+        if prep is None or prep.key != self._drag_key(names) or not prep.files:
+            return None
+        if not all(p.exists() for p in prep.files):  # removed meanwhile: unpack again
+            self._drop_prep()
+            return None
+        return prep.files
 
-        def poll() -> None:
-            dialog.setValue(round(job.fraction * 1000))
-            if job.outcome is not None:
-                loop.quit()
+    def request_drag(self, names: list[str]) -> list[Path] | None:
+        """A drag starts: the files if ready, else None (getting them ready, or a problem —
+        shown in the note; the next drag tries again)."""
+        files = self.drag_ready(names)
+        if files:
+            return files
+        prep = self._prep if self._prep and self._prep.key == self._drag_key(names) else None
+        if prep is not None and prep.error is not None:
+            error = prep.error
+            self._drop_prep()
+            if isinstance(error, engine.PasswordNeeded):
+                if not self._ask_drag_password():
+                    return None
+            else:
+                self._drag_problem(error)
+                return None
+        self.prepare_drag(names, wanted=True)
+        return None
 
-        timer.timeout.connect(poll)
-        job.start()
-        timer.start()
-        if job.outcome is None:
-            loop.exec()
-        timer.stop()
-        dialog.close()
-        dialog.deleteLater()
-        job.thread.join(5)
-        self._forget(job)
-        return job.outcome or (False, ConversionError("The files couldn't be got ready."))
+    def _ask_drag_password(self) -> bool:
+        password = self.ask_password(
+            "That password didn't work. Try again:"
+            if self.password
+            else f"“{self.path.name if self.path else ''}” is password-protected. Password:"
+        )
+        if not password:
+            self._set_note("This needs the archive's password.")
+            return False
+        self.password = password
+        return True
+
+    def _drag_problem(self, error: object) -> None:
+        if isinstance(error, ConversionCancelled):
+            return
+        if isinstance(error, ConversionError):
+            self._set_note(str(error))
+        else:
+            log.error("archive view: getting files ready to drag failed", exc_info=error)
+            self._set_note("Couldn't get the files ready.")
+
+    def _on_drag_progress(self, prep: DragPrep) -> None:
+        if prep is self._prep and prep.wanted and prep.files is None and prep.error is None:
+            what = _plural(len(prep.names), "item")
+            self._set_note(f"Getting {what} ready to drag… {round(prep.job.fraction * 100)} %")
+
+    def _on_drag_prepared(self, prep: DragPrep) -> None:
+        if prep is not self._prep:
+            return
+        self._forget(prep.job)
+        if prep.error is None and not prep.files:
+            prep.error = ConversionError("Couldn't get the files ready.")
+        if not prep.wanted:
+            return  # unpacked ahead of a drag: nothing to say
+        if prep.error is None:
+            self._set_note(
+                "Ready: drag " + ("it" if len(prep.names) == 1 else "them") + " out again."
+            )
+            return
+        error = prep.error
+        if isinstance(error, engine.PasswordNeeded):
+            names = prep.names
+            self._drop_prep()
+            if self._ask_drag_password():
+                self.prepare_drag(names, wanted=True)
+            return
+        self._drop_prep()
+        self._drag_problem(error)
+
+    def _drop_prep(self) -> None:
+        prep, self._prep = self._prep, None
+        if prep is not None:
+            prep.job.cancel.set()
+            with contextlib.suppress(RuntimeError, TypeError):
+                prep.done.disconnect(self._on_drag_prepared)
+                prep.progressed.disconnect(self._on_drag_progress)
+            self._forget(prep.job)
 
     # ------------------------------------------------------------ changing the archive
     def _add_clicked(self) -> None:
