@@ -385,3 +385,73 @@ def test_a_busy_window_is_never_sent_the_file_twice(monkeypatch, tmp_path):
     monkeypatch.setattr(si, "_offer", lambda m, n, t: calls.append(m) or "silent")
     assert si.claim({"view": "a"}, name="x", lock_path=str(tmp_path / "l")) == (False, None)
     assert len(calls) == 1  # connected but no answer: open our own window, don't resend
+
+
+def test_the_socket_lives_in_the_runtime_folder(monkeypatch, tmp_path):
+    from umc.gui import single_instance as si
+
+    monkeypatch.setattr(si.sys, "platform", "linux")
+    env = {"XDG_RUNTIME_DIR": str(tmp_path)}
+    assert si._server_address("UniversalEdit-me", env) == f"{tmp_path}/UniversalEdit-me"
+    # no runtime folder (or a broken one): Qt's temp folder, as before
+    for env in ({}, {"XDG_RUNTIME_DIR": str(tmp_path / "gone")}, {"XDG_RUNTIME_DIR": "rel"}):
+        assert si._server_address("x", env).endswith("/x")
+        assert not si._server_address("x", env).startswith(str(tmp_path))
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+    assert si._listen_name("me") == f"{tmp_path}/me"  # the server listens where senders look
+
+
+def test_a_handed_over_start_passes_its_activation_token():
+    from umc.gui import single_instance as si
+
+    env = {"XDG_ACTIVATION_TOKEN": "tok", "DESKTOP_STARTUP_ID": "", "HOME": "/h"}
+    assert si.with_activation({"view": "a"}, env) == {
+        "view": "a",
+        "activation": {"XDG_ACTIVATION_TOKEN": "tok"},
+    }
+    assert si.with_activation({"view": "a"}, {}) == {"view": "a"}
+
+
+class _FakeWindow:
+    def __init__(self, minimized: bool = False) -> None:
+        self.minimized = minimized
+        self.calls: list[tuple[str, str | None]] = []
+
+    def isMinimized(self) -> bool:  # noqa: N802
+        return self.minimized
+
+    def _note(self, what: str) -> None:
+        import os
+
+        self.calls.append((what, os.environ.get("XDG_ACTIVATION_TOKEN")))
+
+    def showNormal(self) -> None:  # noqa: N802
+        self.minimized = False
+        self._note("showNormal")
+
+    def show(self) -> None:
+        self._note("show")
+
+    def raise_(self) -> None:
+        self._note("raise")
+
+    def activateWindow(self) -> None:  # noqa: N802
+        self._note("activate")
+
+
+def test_the_running_copy_raises_its_window_with_the_token(qtbot, monkeypatch):
+    import os
+
+    from umc.gui import launcher
+
+    monkeypatch.delenv("XDG_ACTIVATION_TOKEN", raising=False)
+    c = launcher.AppController(listen=False)
+    w = _FakeWindow(minimized=True)
+    monkeypatch.setattr(c, "view", lambda _path: c._bring_forward(w))
+    c._on_message({"view": "/x.png", "activation": {"XDG_ACTIVATION_TOKEN": "tok"}})
+    assert [name for name, _ in w.calls] == ["showNormal", "show", "raise", "activate"]
+    assert {token for _, token in w.calls} == {"tok"}  # set while Qt shows / activates it
+    assert "XDG_ACTIVATION_TOKEN" not in os.environ  # and gone again
+    w.calls.clear()
+    c._bring_forward(w)  # a later raise (no new start) has no token to use
+    assert {token for _, token in w.calls} == {None}

@@ -6,6 +6,7 @@ The viewer's Convert / Edit move its file into a converter window (a free one, e
 from __future__ import annotations
 
 import logging
+import os
 import time
 from pathlib import Path
 
@@ -27,12 +28,25 @@ class AppController(QObject):
         self._convert_time = 0.0
         self.quick = None  # the Quick Convert window (one, reused)
         self.updates = None  # update_dialog.BackgroundCheck, once started
+        self._activation: dict[str, str] = {}  # the handing-over start's tokens (Wayland)
         self.server = InstanceServer(self)
         self.server.message_received.connect(self._on_message)
         if listen:
             self.server.start(lock)
 
     def _on_message(self, msg: dict) -> None:
+        tokens = msg.get("activation")
+        self._activation = (
+            {k: v for k, v in tokens.items() if isinstance(v, str) and v}
+            if isinstance(tokens, dict)
+            else {}
+        )
+        try:
+            self._dispatch(msg)
+        finally:
+            self._activation = {}
+
+    def _dispatch(self, msg: dict) -> None:
         if isinstance(msg.get("view"), str):
             self.view(msg["view"])
         elif isinstance(msg.get("convert"), list):
@@ -147,10 +161,21 @@ class AppController(QObject):
         if self.viewer is not None:
             self.viewer.close()
 
-    @staticmethod
-    def _bring_forward(w) -> None:
-        if w.isMinimized():
-            w.showNormal()
-        w.show()
-        w.raise_()
-        w.activateWindow()
+    def _bring_forward(self, w) -> None:
+        """Show ``w`` in front. On Wayland a program may only take the focus with a token from
+        the start that asked for it: the second start's XDG_ACTIVATION_TOKEN (sent with its
+        message) is put in our environment for this one show / activation — Qt's Wayland plugin
+        reads it from there (a new window when it maps, a shown one in activateWindow)."""
+        token = self._activation.get("XDG_ACTIVATION_TOKEN", "")
+        self._activation = {}  # one token, one window
+        if token:
+            os.environ["XDG_ACTIVATION_TOKEN"] = token
+        try:
+            if w.isMinimized():
+                w.showNormal()
+            w.show()
+            w.raise_()
+            w.activateWindow()
+        finally:
+            if token:
+                os.environ.pop("XDG_ACTIVATION_TOKEN", None)

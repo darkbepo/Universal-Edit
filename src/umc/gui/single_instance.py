@@ -8,6 +8,7 @@ from __future__ import annotations
 import getpass
 import json
 import logging
+import os
 import re
 import sys
 import threading
@@ -29,14 +30,41 @@ def server_name() -> str:
     return "UniversalEdit-" + re.sub(r"[^A-Za-z0-9_-]", "_", user)[:40]
 
 
-def _server_address(name: str) -> str:
-    """Where QLocalServer listens: a named pipe on Windows, a socket file in Qt's temp folder
-    elsewhere (QLocalServer.fullServerName for a plain name)."""
+def _server_address(name: str, env: dict[str, str] | None = None) -> str:
+    """Where QLocalServer listens: a named pipe on Windows, else a socket file in the user's
+    own runtime folder ($XDG_RUNTIME_DIR: private, emptied at logout) or, without one, in
+    Qt's temp folder."""
     if sys.platform == "win32":
         return "\\\\.\\pipe\\" + name
+    runtime = (os.environ if env is None else env).get("XDG_RUNTIME_DIR", "")
+    if runtime and os.path.isabs(runtime) and os.path.isdir(runtime):
+        return runtime.rstrip("/") + "/" + name
     from PySide6.QtCore import QDir
 
     return QDir.tempPath().rstrip("/") + "/" + name
+
+
+def _listen_name(name: str) -> str:
+    """What QLocalServer.listen gets: the plain name on Windows (Qt makes the pipe name), the
+    full socket path elsewhere (so it matches ``_server_address``)."""
+    return name if sys.platform == "win32" else _server_address(name)
+
+
+# The desktop's "this start may raise a window" tokens (Wayland xdg-activation, X11 startup
+# notification). A start that hands its file over passes them on: only with one may the
+# running copy bring its window to the front on Wayland.
+ACTIVATION_VARS = ("XDG_ACTIVATION_TOKEN", "DESKTOP_STARTUP_ID")
+
+
+def activation_tokens(env: dict[str, str] | None = None) -> dict[str, str]:
+    env = os.environ if env is None else env
+    return {k: env[k] for k in ACTIVATION_VARS if env.get(k)}
+
+
+def with_activation(message: dict, env: dict[str, str] | None = None) -> dict:
+    """``message`` plus this start's activation tokens (key "activation"), if it has any."""
+    tokens = activation_tokens(env)
+    return {**message, "activation": tokens} if tokens else message
 
 
 def _exchange(address: str, data: bytes, timeout_s: float) -> tuple[bool, bytes]:
@@ -90,7 +118,7 @@ def _exchange(address: str, data: bytes, timeout_s: float) -> tuple[bool, bytes]
 def _offer(message: dict, name: str | None, timeout_s: float) -> str:
     """ "ok" (a running copy took it), "absent" (nobody listens) or "silent" (connected, but
     no answer in time)."""
-    data = (json.dumps(message) + "\n").encode("utf-8")
+    data = (json.dumps(with_activation(message)) + "\n").encode("utf-8")
     connected, reply = _exchange(_server_address(name or server_name()), data, timeout_s)
     if not connected:
         return "absent"
@@ -171,8 +199,9 @@ class InstanceServer(QObject):
             if not lock.tryLock(0):
                 return False  # another copy is running and answers
         self.lock = lock
-        QLocalServer.removeServer(self.name)  # a socket file left by a crashed run (Unix)
-        if not self.server.listen(self.name):
+        address = _listen_name(self.name)
+        QLocalServer.removeServer(address)  # a socket file left by a crashed run (Unix)
+        if not self.server.listen(address):
             why = self.server.errorString()
             log.warning("single instance: can't listen on %s: %s", self.name, why)
             return False

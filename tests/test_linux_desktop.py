@@ -32,6 +32,13 @@ def test_main_entry_opens_files_in_the_viewer():
     assert "font/otf" in _types(_parse(linux_desktop.convert_entry()))
 
 
+def test_entries_ask_for_startup_notification():
+    # GNOME then gives each start an XDG_ACTIVATION_TOKEN, which a start that hands its
+    # file over passes on: without one, Wayland never lets the running window come forward
+    for entry in (linux_desktop.desktop_entry(), linux_desktop.convert_entry()):
+        assert _parse(entry)["StartupNotify"] == "true"
+
+
 def test_convert_entry_sorts_after_the_main_one():
     # with no default set, a double-click opens the first entry listed: the viewer
     names = sorted([f"{linux_desktop.CONVERT_ID}.desktop", f"{linux_desktop.APP_ID}.desktop"])

@@ -15,11 +15,16 @@ import gi
 
 try:
     gi.require_version("Nautilus", "4.0")
+    GDK_VERSION = "4.0"
 except ValueError:
     gi.require_version("Nautilus", "3.0")
+    GDK_VERSION = "3.0"
+with contextlib.suppress(Exception):
+    gi.require_version("Gdk", GDK_VERSION)  # Nautilus has it loaded already
 from gi.repository import GObject, Nautilus  # noqa: E402
 
 TABLE = "/usr/share/universal-edit/quick-convert.json"
+DESKTOP_ID = "universal-edit.desktop"
 
 
 def _load():
@@ -43,9 +48,28 @@ def _local_path(f):
     return location.get_path() if location is not None else None
 
 
+def _launch_env():
+    """Our environment plus an activation token for the app we start, so its window may
+    come to the front on Wayland (else GNOME only says "Universal Edit is ready"). Any
+    problem: no token, the menu still works."""
+    env = dict(os.environ)
+    token = None
+    try:
+        from gi.repository import Gdk, Gio
+
+        context = Gdk.Display.get_default().get_app_launch_context()
+        token = context.get_startup_notify_id(Gio.DesktopAppInfo.new(DESKTOP_ID), [])
+    except Exception:  # noqa: BLE001 - an old GTK / no display: start it without one
+        token = None
+    if token:
+        env["XDG_ACTIVATION_TOKEN"] = token
+        env["DESKTOP_STARTUP_ID"] = token
+    return env
+
+
 def _run(_item, args):
     with contextlib.suppress(OSError):
-        subprocess.Popen(args, start_new_session=True)
+        subprocess.Popen(args, start_new_session=True, env=_launch_env())
 
 
 class UniversalEditQuickConvert(GObject.GObject, Nautilus.MenuProvider):

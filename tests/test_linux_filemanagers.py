@@ -178,3 +178,28 @@ def test_nautilus_extension_menu(nautilus_ext, monkeypatch):
     assert ext.get_file_items([_File("/h/notes.unknownext")]) == []
     assert ext.get_file_items([_File("/h/a.png", scheme="sftp")]) == []
     assert ext.get_file_items([]) == []
+
+
+def test_nautilus_extension_passes_an_activation_token(nautilus_ext, monkeypatch):
+    envs = []
+    monkeypatch.setattr(
+        nautilus_ext.subprocess, "Popen", lambda args, **k: envs.append(k.get("env"))
+    )
+    monkeypatch.delenv("XDG_ACTIVATION_TOKEN", raising=False)
+    nautilus_ext._run(None, ["universal-edit"])  # the stand-in gi has no Gdk: no token
+    assert "XDG_ACTIVATION_TOKEN" not in envs[-1]
+    asked = []
+
+    class Context:
+        def get_startup_notify_id(self, info, files):
+            asked.append((info, files))
+            return "tok"
+
+    display = types.SimpleNamespace(get_app_launch_context=lambda: Context())
+    gdk = types.SimpleNamespace(Display=types.SimpleNamespace(get_default=lambda: display))
+    gio = types.SimpleNamespace(DesktopAppInfo=types.SimpleNamespace(new=lambda name: name))
+    monkeypatch.setattr(sys.modules["gi.repository"], "Gdk", gdk, raising=False)
+    monkeypatch.setattr(sys.modules["gi.repository"], "Gio", gio, raising=False)
+    nautilus_ext._run(None, ["universal-edit"])
+    assert envs[-1]["XDG_ACTIVATION_TOKEN"] == "tok" == envs[-1]["DESKTOP_STARTUP_ID"]
+    assert asked == [("universal-edit.desktop", [])]

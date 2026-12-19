@@ -230,6 +230,9 @@ def desktop_entry(table: dict[str, list[str]] | None = None) -> str:
             f"Exec={APP_ID} --view %f",
             f"Icon={APP_ID}",
             "Terminal=false",
+            # the launcher hands us an activation token: a start that passes its file to the
+            # running copy forwards it, so that window may come to the front (Wayland)
+            "StartupNotify=true",
             "Categories=Utility;",
             "Keywords=convert;converter;pdf;video;image;audio;editor;viewer;",
             f"MimeType={';'.join(types)};",
@@ -251,6 +254,7 @@ def convert_entry(table: dict[str, list[str]] | None = None) -> str:
             f"Exec={APP_ID} --convert %F",
             f"Icon={APP_ID}",
             "Terminal=false",
+            "StartupNotify=true",
             "NoDisplay=true",
             f"MimeType={';'.join(types)};",
         ]
