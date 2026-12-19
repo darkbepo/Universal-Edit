@@ -71,7 +71,11 @@ def test_heading_display_format(qtbot):
     fmt = head.begin().fragment().charFormat()
     assert fmt.fontPointSize() == 20 and fmt.fontWeight() >= 700
     code = head.next().begin().fragment().charFormat()
-    assert code.fontFamilies() == ["Consolas"] and code.fontPointSize() == 10
+    # Consolas first (what DOCX saves), then fonts Linux has; drawn monospaced either way
+    assert code.fontFamilies()[0] == "Consolas" and code.fontPointSize() == 10
+    assert "DejaVu Sans Mono" in code.fontFamilies() and code.fontFixedPitch()
+    assert code.font().styleHint() == code.font().StyleHint.Monospace
+    assert "font-family" not in v.content().html
 
 
 def test_load_resets_undo_and_modified(qtbot):

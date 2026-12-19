@@ -11,6 +11,7 @@ from pathlib import Path
 from PySide6.QtCore import QBuffer, QIODevice, QPointF, QRectF, Qt, QUrl
 from PySide6.QtGui import (
     QColor,
+    QFont,
     QGuiApplication,
     QImage,
     QPainter,
@@ -58,6 +59,7 @@ _P = QTextFormat.Property
 
 __all__ = [
     "CODE_FONT",
+    "CODE_FONTS",
     "CODE_PT",
     "HEADING_PT",
     "PAGE_MARGIN",
@@ -73,7 +75,10 @@ __all__ = [
 PAGE_WIDTH = 794  # px, A4 at 96 dpi
 PAGE_MARGIN = 76
 HEADING_PT = {1: 20, 2: 16, 3: 13}
-CODE_FONT = "Consolas"
+CODE_FONT = "Consolas"  # the family code blocks are saved with (DOCX)
+# Shown in that order: Linux has no Consolas, and Qt would keep its name and draw a
+# proportional font (CLAUDE.md, Linux).
+CODE_FONTS = [CODE_FONT, "DejaVu Sans Mono", "Liberation Mono", "Noto Sans Mono", "monospace"]
 CODE_PT = 10
 QUOTE_MARGIN = 40  # px on both sides
 INDENT_PX = 48  # one indent level (36 pt)
@@ -382,7 +387,9 @@ def apply_code_format(block: QTextBlock) -> None:
     """Show a code block in the code font (never exported)."""
 
     def change(fmt: QTextCharFormat) -> None:
-        fmt.setFontFamilies([CODE_FONT])
+        fmt.setFontFamilies(CODE_FONTS)
+        fmt.setFontFixedPitch(True)
+        fmt.setFontStyleHint(QFont.StyleHint.Monospace)
         fmt.setFontPointSize(CODE_PT)
 
     _format_fragments(block, change)

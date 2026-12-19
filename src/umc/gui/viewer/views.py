@@ -279,8 +279,10 @@ class TextView(QPlainTextEdit):
         super().__init__(parent)
         self.setObjectName("ViewerText")
         self.setReadOnly(True)
-        font = QFont("Consolas")
+        font = QFont()
+        font.setFamilies(["Consolas", "DejaVu Sans Mono", "Liberation Mono", "monospace"])
         font.setStyleHint(QFont.StyleHint.Monospace)
+        font.setFixedPitch(True)
         self.setFont(font)
 
 
