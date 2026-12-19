@@ -95,7 +95,10 @@ def convert(
     cancel_event: threading.Event,
     toc: bool = False,
     extra: Sequence[str] = (),
+    title: str = "",
+    authors: str = "",
 ) -> Path:
+    """``title`` / ``authors`` ("A & B", like Calibre's) are set when not empty."""
     src, dest = src.resolve(), dest.resolve()
     exe = pandoc_path()
     if exe is None:
@@ -106,8 +109,13 @@ def convert(
     if dst_ext == "html":
         cmd.append(embed_option(exe))
         cmd += ["--metadata", f"pagetitle={src.stem}"]
-    if dst_ext == "epub":
+    if title.strip():
+        cmd += ["--metadata", f"title={title.strip()}"]
+    elif dst_ext == "epub":
         cmd += ["--metadata", f"title={src.stem}"]
+    for author in (a.strip() for a in authors.split("&")):
+        if author:
+            cmd += ["--metadata", f"author={author}"]
     if dst_ext in ("md", "rst", "org", "tex"):
         cmd.append(f"--extract-media={dest.parent / (dest.stem + '_media')}")
     if toc:

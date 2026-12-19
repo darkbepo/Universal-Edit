@@ -1,6 +1,6 @@
 import pytest
 
-from tests.conftest import convert
+from tests.conftest import convert, needs_pandoc
 from umc.converters.document import plan
 from umc.core.detect import detect
 from umc.core.errors import ToolMissingError
@@ -55,3 +55,17 @@ def test_markdown_to_kindle_and_back(book_md, tmp_path, fmt):
             if n.endswith((".html", ".xhtml", ".htm"))
         )
     assert "Hej ÆØÅ" in text and "Chapter 2" in text
+
+
+@needs_pandoc
+@pytest.mark.parametrize("fmt", ["epub"])  # FB2 is written by Calibre only
+def test_book_title_and_author_reach_pandoc_books(book_md, tmp_path, fmt):
+    import zipfile
+
+    [out] = convert(
+        [book_md], f"doc:{fmt}", tmp_path, ebook_title="Sea & Sky", ebook_author="Ann Lee & Bo Ek"
+    )
+    with zipfile.ZipFile(out) as z:
+        opf = next(z.read(n).decode() for n in z.namelist() if n.endswith(".opf"))
+    assert "Sea &amp; Sky</dc:title>" in opf
+    assert "Ann Lee</dc:creator>" in opf and "Bo Ek</dc:creator>" in opf

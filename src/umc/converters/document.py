@@ -379,7 +379,17 @@ def _run_edge(edge: Edge, src: Path, src_ext: str, out: Path, job: ConversionJob
         else:
             pdf.extract_text(src, out, None, edge.dst)
     elif edge.engine == PANDOC:
-        pandoc.convert(src, src_ext, out, edge.dst, cancel_event=job.cancel_event, toc=toc)
+        book = edge.dst == "epub"  # the e-book title / author options (Pandoc writes no FB2)
+        pandoc.convert(
+            src,
+            src_ext,
+            out,
+            edge.dst,
+            cancel_event=job.cancel_event,
+            toc=toc,
+            title=getattr(job.options, "ebook_title", "") if book else "",
+            authors=getattr(job.options, "ebook_author", "") if book else "",
+        )
     else:
         if src_ext in SPREADSHEET_EXTS:
             export = _LO_CALC_EXPORT.get(edge.dst)
