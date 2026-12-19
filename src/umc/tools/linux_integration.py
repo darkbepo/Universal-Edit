@@ -138,6 +138,16 @@ def _write(path: Path, text: str) -> None:
 
 
 # --------------------------------------------------------------------------- default viewer
+def desktop_entry_installed(env: dict[str, str] | None = None) -> bool:
+    """Our menu entry (universal-edit.desktop) is installed where desktops look for it. A copy
+    run from source / pip has none, so files can't be linked to it (mimeapps.list would name
+    an entry that doesn't exist)."""
+    env = dict(os.environ) if env is None else env
+    home = env.get("XDG_DATA_HOME") or str(Path(env.get("HOME", "~")).expanduser() / ".local/share")
+    dirs = [home, *(env.get("XDG_DATA_DIRS") or "/usr/local/share:/usr/share").split(":")]
+    return any(d and (Path(d) / "applications" / VIEWER_ENTRY).is_file() for d in dirs)
+
+
 def is_default_viewer(home: Path | None = None) -> bool:
     try:
         text = mimeapps_path(home).read_text(encoding="utf-8")

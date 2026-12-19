@@ -105,3 +105,35 @@ def test_root_never_follows_a_users_link(tmp_path, monkeypatch):
     with pytest.raises(OSError, match="is a link"):
         li.restore_defaults(home)
     assert "universal-edit" in target.read_text()  # untouched
+
+
+def test_desktop_entry_installed_looks_in_the_xdg_folders(tmp_path):
+    home, system = tmp_path / "home-share", tmp_path / "usr-share"
+    env = {"HOME": str(tmp_path), "XDG_DATA_HOME": str(home), "XDG_DATA_DIRS": str(system)}
+    assert not li.desktop_entry_installed(env)
+    (system / "applications").mkdir(parents=True)
+    (system / "applications" / "universal-edit.desktop").write_text("[Desktop Entry]\n")
+    assert li.desktop_entry_installed(env)
+    env["XDG_DATA_DIRS"] = ""
+    (home / "applications").mkdir(parents=True)
+    assert not li.desktop_entry_installed({**env, "XDG_DATA_DIRS": str(tmp_path / "none")})
+    (home / "applications" / "universal-edit.desktop").write_text("[Desktop Entry]\n")
+    assert li.desktop_entry_installed({**env, "XDG_DATA_DIRS": str(tmp_path / "none")})
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux settings section")
+def test_settings_disable_the_viewer_switch_without_a_menu_entry(qtbot, monkeypatch):
+    from umc.gui.settings_dialog import SettingsDialog
+    from umc.tools import shell_integration as shell
+
+    monkeypatch.setattr(shell, "registry", lambda: None)
+    monkeypatch.setattr(li, "is_default_viewer", lambda home=None: False)
+    monkeypatch.setattr(li, "desktop_entry_installed", lambda env=None: False)
+    d = SettingsDialog()
+    qtbot.addWidget(d)
+    assert not d.viewer_box.isEnabled()
+    assert "installed" in d.viewer_note.text()
+    monkeypatch.setattr(li, "desktop_entry_installed", lambda env=None: True)
+    d2 = SettingsDialog()
+    qtbot.addWidget(d2)
+    assert d2.viewer_box.isEnabled()

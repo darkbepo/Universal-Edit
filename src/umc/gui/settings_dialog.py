@@ -174,9 +174,16 @@ class SettingsDialog(QDialog):
         viewer = QCheckBox("Open pictures, video, music and documents in Universal Edit's viewer")
         viewer.setChecked(li.is_default_viewer())
         viewer.toggled.connect(self._toggle_default_viewer)
+        # a copy run from source has no menu entry for files to be linked to (still switchable
+        # off if it was on)
+        can_link = li.desktop_entry_installed() or viewer.isChecked()
+        viewer.setEnabled(can_link)
         viewer_note = QLabel(
             "Makes the viewer the default app for every kind of file it shows. Switching it "
-            "off (or removing Universal Edit) gives your earlier choices back.",
+            "off (or removing Universal Edit) gives your earlier choices back."
+            if can_link
+            else "Only the installed app (the .deb package) can be made the default: this copy "
+            "has no menu entry that files could be opened with.",
             objectName="Help",
         )
         viewer_note.setWordWrap(True)
@@ -191,6 +198,7 @@ class SettingsDialog(QDialog):
             lay.insertWidget(lay.indexOf(self.message), w)  # above the message line
         self.thunar_box = box
         self.viewer_box = viewer
+        self.viewer_note = viewer_note
 
     def _toggle_default_viewer(self, on: bool) -> None:
         from umc.tools import linux_integration as li
