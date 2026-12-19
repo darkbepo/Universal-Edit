@@ -37,7 +37,7 @@ from umc.codeedit.languages import CODE_FIRST_TOO, DOCUMENT_FIRST, EDITABLE_EXTS
 from umc.core import addons, editors
 from umc.core import options as opts
 from umc.core.detect import DetectedFile, MediaFamily, detect
-from umc.core.job import ConversionJob, file_fractions
+from umc.core.job import ConversionJob, file_fractions, folder_problem
 from umc.core.registry import MixedInputError, Target, targets_for
 from umc.doceditor.types import EDITABLE_DOCUMENT_EXTS
 from umc.gui import branding, icons, theme, touch
@@ -83,6 +83,7 @@ class MainWindow(QMainWindow):
         self.last_outputs: list[str] = []
         self._thread = None
         self._worker = None
+        self._status_kept = False  # see _set_status
         self._last_job: ConversionJob | None = None
         self._pending_tool: tuple[str, str, str] | None = None
         self._narrow: bool | None = None
@@ -523,6 +524,7 @@ class MainWindow(QMainWindow):
         self._apply_left_width()
         keep = self.target.id if self.target else self.settings.value("last_target", "", str)
         self.picker.set_targets(targets, keep_id=keep)
+        self._status_kept = False
         self._update_buttons()
 
     # ------------------------------------------------------------------ Convert | Edit
@@ -1089,7 +1091,12 @@ class MainWindow(QMainWindow):
         self.dest_button.setVisible(not props)
         if props:
             self.progress.setVisible(False)
-        if not self.busy and not self.last_outputs and self.status.objectName() == "Muted":
+        if (
+            not self.busy
+            and not self.last_outputs
+            and self.status.objectName() == "Muted"
+            and not self._status_kept
+        ):
             self._set_status(self._idle_status())
 
     def _idle_status(self) -> str:
@@ -1118,6 +1125,12 @@ class MainWindow(QMainWindow):
         cls = self.target.converter.options_cls
         options = opts.build(cls, {**opts.defaults(cls), **self.settings_panel.values()})
         self._sync_order()
+        folders = [self.output_dir] if self.output_dir else [f.path.parent for f in self.files]
+        for folder in dict.fromkeys(folders):
+            problem = folder_problem(folder)
+            if problem:
+                self._set_status(problem, "Error")
+                return
         job = ConversionJob(
             files=list(self.files), target=self.target, options=options, output_dir=self.output_dir
         )
@@ -1160,7 +1173,7 @@ class MainWindow(QMainWindow):
 
     def _on_cancelled(self) -> None:
         self.file_list.cancel_running()
-        self._set_status("Cancelled.")
+        self._set_status("Cancelled.", keep=True)
 
     def _on_done(self) -> None:
         self._worker = None
@@ -1178,7 +1191,10 @@ class MainWindow(QMainWindow):
         self._set_status(message, "Error")
         self._pending_tool = (tool, url, message)  # shown once the worker has finished
 
-    def _set_status(self, text: str, kind: str = "Muted") -> None:
+    def _set_status(self, text: str, kind: str = "Muted", keep: bool = False) -> None:
+        """``keep``: a muted message the idle text doesn't replace until the files, format or
+        mode change ("Cancelled.")."""
+        self._status_kept = keep
         self.status.setObjectName(kind)
         self.status.style().unpolish(self.status)
         self.status.style().polish(self.status)

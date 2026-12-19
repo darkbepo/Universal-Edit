@@ -157,3 +157,26 @@ def test_narrow_window_stacks_into_one_column(window, media, qtbot):
     qtbot.waitUntil(stacked)
     window.resize(1280, 800)
     qtbot.waitUntil(side_by_side)
+
+
+def test_cancelled_stays_shown_until_something_changes(window, media):
+    window.add_files([str(media / "img0.png")])
+    _pick(window, "jpg")
+    window._on_cancelled()
+    window._on_done()
+    assert window.status.text() == "Cancelled."
+    window.add_files([str(media / "img1.png")])
+    assert window.status.text() != "Cancelled."
+
+
+def test_a_save_to_folder_that_cant_be_written_says_so(window, media, tmp_path):
+    blocker = tmp_path / "not-a-folder"
+    blocker.write_text("x")
+    window.add_files([str(media / "img0.png")])
+    _pick(window, "jpg")
+    window._set_output_dir(blocker / "out")
+    window.on_convert_clicked()
+    assert not window.busy
+    assert window.status.objectName() == "Error"
+    assert "Can't save into" in window.status.text()
+    assert "Choose another Save-to folder" in window.status.text()

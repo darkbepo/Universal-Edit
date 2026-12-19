@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+import contextlib
+import os
+import tempfile
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from umc.core.errors import ConversionCancelled
+from umc.core.errors import ConversionCancelled, ConversionError
 
 if TYPE_CHECKING:
     from umc.core.detect import DetectedFile
@@ -39,7 +42,10 @@ class ConversionJob:
 
     def output_dir_for(self, source: Path) -> Path:
         out = self.output_dir or source.parent
-        out.mkdir(parents=True, exist_ok=True)
+        try:
+            out.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            raise ConversionError(cant_save_message(out), details=repr(exc)) from exc
         return out
 
     def sub_progress(self, start: float, end: float, message: str = "") -> Callable[[float], None]:
@@ -49,6 +55,31 @@ class ConversionJob:
             self.report(start + (end - start) * max(0.0, min(1.0, fraction)), message)
 
         return cb
+
+
+def cant_save_message(folder: Path) -> str:
+    return f"Can't save into {folder}. Choose another Save-to folder."
+
+
+def folder_problem(folder: Path) -> str | None:
+    """A plain message when files can't be saved into ``folder`` (it would be made on demand
+    below its nearest existing parent), else None. Tries a real file: ``os.access`` isn't
+    reliable on Windows. Makes no folders itself."""
+    probe = folder
+    while not probe.exists():
+        if probe.parent == probe:  # a drive that isn't there
+            return cant_save_message(folder)
+        probe = probe.parent
+    if not probe.is_dir():
+        return cant_save_message(folder)
+    try:
+        fd, name = tempfile.mkstemp(prefix=".umc-write-test-", dir=probe)
+    except OSError:
+        return cant_save_message(folder)
+    os.close(fd)
+    with contextlib.suppress(OSError):
+        os.remove(name)
+    return None
 
 
 def file_fractions(overall: float, n: int) -> list[float]:
