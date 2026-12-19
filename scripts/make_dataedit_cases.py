@@ -39,6 +39,7 @@ def enc_sheet(s: table.Sheet) -> dict:
         "typed": s.typed,
         "header": s.header,
         "tree": s.tree,
+        **({"lines": list(s.lines)} if s.lines is not None else {}),
     }
 
 
@@ -398,10 +399,22 @@ _SHEET2 = ('<x:worksheet xmlns:x="http://schemas.openxmlformats.org/spreadsheetm
            "<x:row><x:c><x:v>2</x:v></x:c></x:row></x:sheetData></x:worksheet>")  # fmt: skip
 
 
-def _book(pr: str = "") -> dict[str, str]:
+_SHEET_SHARED = ('<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+                 '<sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>n</t></is></c>'
+                 '<c r="B1" t="inlineStr"><is><t>twice</t></is></c><c r="C1" t="inlineStr"><is><t>run</t></is></c></row>'
+                 '<row r="2" ht="30" customHeight="1"><c r="A2"><v>3</v></c><c r="B2"><f t="shared" ref="B2:B4" si="0">A2*2</f><v>6</v></c>'
+                 '<c r="C2"><f>SUM($A$2:A2)</f><v>3</v></c></row>'
+                 '<row r="3"><c r="A3"><v>1</v></c><c r="B3"><f t="shared" si="0"/><v>2</v></c><c r="C3"><f>SUM($A$2:A3)</f><v>4</v></c></row>'
+                 '<row r="4"><c r="A4"><v>2</v></c><c r="B4"><f t="shared" si="0"/><v>4</v></c><c r="C4"><f>SUM($A$2:A4)</f><v>6</v></c></row>'
+                 '<row r="5"><c r="A5"><f>SUM(A2:A4)&amp;"A2"</f><v>6A2</v></c><c r="B5" s="1"><v>43832</v></c>'
+                 '<c r="C5"><f t="array" ref="C5:C5">MAX(A2:A4*2)</f><v>6</v></c></row>'
+                 "</sheetData></worksheet>")  # fmt: skip
+
+
+def _book(pr: str = "", sheet1: str = _SHEET1) -> dict[str, str]:
     return {"[Content_Types].xml": _CT, "xl/_rels/workbook.xml.rels": _RELS,
             "xl/workbook.xml": _WB.format(pr=pr), "xl/styles.xml": _STYLES,
-            "xl/sharedStrings.xml": _SHARED, "xl/worksheets/sheet1.xml": _SHEET1,
+            "xl/sharedStrings.xml": _SHARED, "xl/worksheets/sheet1.xml": sheet1,
             "xl/worksheets/sheet2.xml": _SHEET2, "xl/calcChain.xml": '<calcChain><c r="D2" i="1"/></calcChain>'}  # fmt: skip
 
 
@@ -417,6 +430,14 @@ XLSX_FILES: list[tuple[str, dict[str, str], list]] = [
     ("prefixed sheet", _book('<workbookPr date1904="1"/>'), [
         [1, "set_header", {"on": False}], [1, "insert_rows", {"at": 0}],
         [1, "set_cell", {"r": 0, "c": 1, "text": "top\x01"}],
+    ]),
+    ("rows move", _book('<calcPr calcId="191029" fullCalcOnLoad="0"/>'), [
+        [0, "insert_rows", {"at": 0}], [0, "delete_rows", {"indices": [2]}],
+        [0, "set_cell", {"r": 0, "c": 0, "text": "new"}],
+    ]),
+    ("shared formulas", _book("", _SHEET_SHARED), [
+        [0, "sort_rows", {"c": 0}], [0, "insert_rows", {"at": 1}], [0, "delete_rows", {"indices": [3]}],
+        [0, "set_header", {"on": False}],
     ]),
 ]  # fmt: skip
 

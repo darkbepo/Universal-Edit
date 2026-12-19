@@ -292,3 +292,15 @@ describe("decimal-comma sorting", () => {
     expect(table.commaValue(text, true)).toBe(null);
   });
 });
+
+describe("xlsx moved rows", () => {
+  it("formulas follow their rows", () => {
+    expect(xlsx.copiedFormula('B2*2+$C$1+SUM(A1:A2)+"B2"', 2, 1)).toBe('C4*2+$C$1+SUM(B3:B4)+"B2"');
+    const rows = new xlsx.RowMap([1, 3, 0, 2], 3); // row 2 moved below a new row, file row 4+ down by one
+    expect(xlsx.movedFormula("A2+A3+SUM(A1:A3)+A9+LOG10(1)+X!A2", rows)).toBe("A4+A2+SUM(A1:A4)+A10+LOG10(1)+X!A2");
+    expect(xlsx.movedFormula("'Ann''s'!A2+'ANN''S'!A3+Other!A2", rows, "Ann's")).toBe("'Ann''s'!A4+'ANN''S'!A2+Other!A2");
+    expect(xlsx.copiedFormula("Other!A1", 1, 0)).toBe("Other!A2");
+    expect(xlsx.movedFormula("A2", new xlsx.RowMap([1, 3], 3))).toBe("#REF!");
+    expect(xlsx.movedFormula("SUM(A2:A2)", new xlsx.RowMap([1, 3], 3))).toBe("SUM(#REF!)");
+  });
+});

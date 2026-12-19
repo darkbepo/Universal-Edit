@@ -9,7 +9,11 @@ Saving rewrites only the ``<sheetData>`` of the sheets that changed; every other
 column widths, merged cells, charts, pictures …) is copied as it was. A cell that still holds
 what the file had at that place is written back exactly as it was (formula, style and all);
 a changed one keeps the style of its place, and ISO text typed where a date was is stored as a
-date again. When anything changed, ``calcChain.xml`` is dropped (Excel rebuilds it)."""
+date again. Rows that were inserted, deleted or sorted take their cells (formulas, styles), row
+height and style along (``Sheet.lines``); this sheet's references in formulas follow the rows
+they point at, like Excel does (a deleted row → ``#REF!``), and shared formulas are written out
+per cell. When anything changed, ``calcChain.xml`` is dropped and the workbook asks Excel /
+LibreOffice to recalculate on opening (``fullCalcOnLoad``), so no stale results are shown."""
 
 from __future__ import annotations
 
@@ -20,7 +24,7 @@ import zipfile
 from dataclasses import dataclass
 
 from umc.dataedit.cells import NUMBER, Cell, Num, Raw, display
-from umc.dataedit.table import Sheet, letter
+from umc.dataedit.table import Sheet, grid_lines, letter
 from umc.dataedit.xmltree import unescape
 
 MAX_UNPACKED = 200 * 1024 * 1024  # a bigger workbook is refused (zip bombs)
@@ -46,6 +50,7 @@ class SheetPart:
     prefix: str  # "x:" when the file writes its elements with a prefix
     row_attrs: dict[int, str]  # row number → its other attributes (height, style …)
     cells: dict[tuple[int, int], Original]  # (row number, column index) → what was there
+    height: int  # the last row number with cells
 
 
 @dataclass(frozen=True)
@@ -319,7 +324,7 @@ def _read_sheet(path, xml, name, shared, dates, date1904) -> tuple[SheetPart, Sh
     grid = tuple(tuple(rows.get(i, {}).get(j) for j in range(width)) for i in range(1, height + 1))
     columns = tuple(display(c) for c in grid[0]) if grid else ("",) * width
     sheet = Sheet(name, columns, grid[1:], typed=True, header=True)
-    return SheetPart(path, xml, span, prefix, row_attrs, originals), sheet
+    return SheetPart(path, xml, span, prefix, row_attrs, originals, height), sheet
 
 
 # ---------------------------------------------------------------------------- writing
@@ -353,29 +358,197 @@ def _new_cell(p: str, ref: str, cell: Cell, orig: Original | None, book: Book) -
     )
 
 
+# ---------------------------------------------------------------------------- moved rows
+_SHEET_REF = r"(?:[A-Za-z0-9_.]+|'(?:[^']|'')*')!"
+_ONE_REF = r"\$?[A-Z]{1,3}\$?[0-9]+"
+_FORMULA_PART = re.compile(
+    r'("(?:[^"]|"")*")'  # a text in quotes: left alone
+    rf"|(?:({_SHEET_REF})|(?<![A-Za-z0-9_.$:!]))"  # a sheet name, or nothing that joins on
+    rf"({_ONE_REF})(?::({_ONE_REF}))?(?![A-Za-z0-9_(!:])"
+)
+_PARTS = re.compile(r"(\$?)([A-Z]{1,3})(\$?)([0-9]+)")
+_F = re.compile(_tag("f") + r"([^>]*?)(?:/>|>(.*?)" + _end("f") + ")", re.S)
+MAX_ROW = 1048576
+
+
+class RowMap:
+    """Where the file's rows went: ``new(r)`` for one row (None = deleted), ``span(a, b)`` for a
+    range (the smallest and largest new row of what is left, None = all deleted)."""
+
+    def __init__(self, lines: tuple[int, ...], height: int) -> None:
+        self.height = height
+        self.shift = len(lines) - height  # rows below the cells move with the inserted ones
+        self.to = [0] * (height + 1)
+        for i, src in enumerate(lines):
+            if 0 < src <= height:
+                self.to[src] = i + 1
+        # sparse tables for the smallest / largest new row over a range of old rows
+        big = MAX_ROW + 1
+        self.lo = [[n or big for n in self.to]]
+        self.hi = [list(self.to)]
+        k = 1
+        while 2 * k <= height + 1:
+            lo, hi = self.lo[-1], self.hi[-1]
+            self.lo.append([min(lo[i], lo[i + k]) for i in range(len(lo) - k)])
+            self.hi.append([max(hi[i], hi[i + k]) for i in range(len(hi) - k)])
+            k *= 2
+
+    def new(self, r: int) -> int | None:
+        if r > self.height:
+            return r + self.shift
+        return self.to[r] or None
+
+    def span(self, a: int, b: int) -> tuple[int, int] | None:
+        a, b = min(a, b), max(a, b)
+        lo, hi = MAX_ROW + 1, 0
+        if b > self.height:
+            lo, hi = max(a, self.height + 1) + self.shift, b + self.shift
+        if a <= self.height:
+            top = min(b, self.height)
+            k = (top - a + 1).bit_length() - 1
+            lo = min(lo, self.lo[k][a], self.lo[k][top - (1 << k) + 1])
+            hi = max(hi, self.hi[k][a], self.hi[k][top - (1 << k) + 1])
+        return (lo, hi) if hi else None
+
+
+def _ref_parts(ref: str) -> tuple[str, str, str, int]:
+    m = _PARTS.fullmatch(ref)
+    assert m is not None
+    return m[1], m[2], m[3], int(m[4])
+
+
+def _shifted(ref: str, rows: int, cols: int) -> str:
+    """A reference as it reads copied ``rows`` down and ``cols`` right ($ parts stay)."""
+    d1, col, d2, row = _ref_parts(ref)
+    if not d1:
+        col = letter(max(0, column_index(col) + cols))
+    if not d2:
+        row = max(1, row + rows)
+    return f"{d1}{col}{d2}{row}"
+
+
+def copied_formula(text: str, rows: int, cols: int) -> str:
+    """A shared formula's text for a cell ``rows`` / ``cols`` away from its first cell."""
+
+    def fix(m: re.Match) -> str:
+        if not m[3]:
+            return m[0]
+        one = (m[2] or "") + _shifted(m[3], rows, cols)
+        return f"{one}:{_shifted(m[4], rows, cols)}" if m[4] else one
+
+    return _FORMULA_PART.sub(fix, text)
+
+
+def _sheet_name(qualifier: str) -> str:
+    name = qualifier[:-1]
+    if name.startswith("'"):
+        name = name[1:-1].replace("''", "'")
+    return name.lower()
+
+
+def moved_formula(text: str, rows: RowMap, own: str = "") -> str:
+    """This sheet's references in a formula (unnamed, or named ``own``) pointed at the rows'
+    new places; other sheets' are left alone."""
+
+    def fix(m: re.Match) -> str:
+        if not m[3] or m[2] and _sheet_name(m[2]) != own.lower():
+            return m[0]
+        q = m[2] or ""
+        d1, c1, d2, r1 = _ref_parts(m[3])
+        if not m[4]:
+            new = rows.new(r1)
+            return f"{q}{d1}{c1}{d2}{new}" if new else "#REF!"
+        e1, c2, e2, r2 = _ref_parts(m[4])
+        span = rows.span(r1, r2)
+        if span is None:
+            return "#REF!"
+        a, b = span if r1 <= r2 else span[::-1]
+        return f"{q}{d1}{c1}{d2}{a}:{e1}{c2}{e2}{b}"
+
+    return _FORMULA_PART.sub(fix, text)
+
+
+def _moved_range(ref: str, rows: RowMap) -> str:
+    """An array formula's ``ref="D2:D5"`` after the move (kept when it can't be moved)."""
+    parts = ref.split(":")
+    if not all(_PARTS.fullmatch(p) for p in parts):
+        return ref
+    out = moved_formula(ref, rows)
+    return ref if "#REF!" in out else out
+
+
+def _shared_formulas(part: SheetPart) -> dict[str, tuple[str, int, int]]:
+    """si → (text, row, column) of each shared formula's first cell."""
+    out = {}
+    for (r, c), orig in part.cells.items():
+        f = _F.search(orig.xml)
+        if f and f[2] and attrs(f[1]).get("t") == "shared" and "si" in attrs(f[1]):
+            out[attrs(f[1])["si"]] = (unescape(f[2]), r, c)
+    return out
+
+
+def _escape_formula(text: str) -> str:
+    return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+def _moved_cell(
+    orig: Original, ref: str, at: tuple[int, int], rows: RowMap, shared: dict, own: str
+) -> str:
+    """The original cell at its new place: reference renumbered, formula pointed along."""
+    xml = re.sub(
+        r'(<(?:[\w.-]+:)?c\b[^>]*?\br=)"[^"]*"', lambda m: f'{m[1]}"{ref}"', orig.xml, count=1
+    )
+    f = _F.search(xml)
+    if not f:
+        return xml
+    a = attrs(f[1])
+    text = unescape(f[2] or "")
+    head = re.match(r"<([\w.-]+:)?", f[0])
+    p = (head[1] or "") if head else ""
+    if a.get("t") == "shared":
+        first = shared.get(a.get("si", ""))
+        if first is None:
+            return xml
+        text = copied_formula(first[0], at[0] - first[1], at[1] - first[2])
+        a = {k: v for k, v in a.items() if k not in ("t", "si", "ref")}
+    elif a.get("t") == "array" and "ref" in a:
+        a["ref"] = _moved_range(a["ref"], rows)
+    elif a.get("t") not in (None, "normal"):
+        return xml  # data tables: left as they were
+    kept = "".join(f' {k}="{v}"' for k, v in a.items())
+    new_f = f"<{p}f{kept}>{_escape_formula(moved_formula(text, rows, own))}</{p}f>"
+    return xml[: f.start()] + new_f + xml[f.end() :]
+
+
 def sheet_xml(part: SheetPart, sheet: Sheet, book: Book) -> str:
     """The sheet part with its cells rewritten from ``sheet``."""
     p = part.prefix
     grid: list[tuple[Cell, ...]] = list(sheet.rows)
     if sheet.header:
         grid.insert(0, tuple(name if name else None for name in sheet.columns))
+    lines = grid_lines(sheet)
+    rows = RowMap(lines, part.height) if sheet.lines is not None else None
+    shared = _shared_formulas(part) if rows else {}
     out: list[str] = []
     last_r, last_c = 0, -1
     for i, row in enumerate(grid):
-        r = i + 1
+        r, src = i + 1, lines[i]
         cells = []
         for c, cell in enumerate(row):
-            orig = part.cells.get((r, c))
+            orig = part.cells.get((src, c))
+            ref = f"{letter(c)}{r}"
             if orig is not None and (
                 orig.cell == cell or sheet.header and i == 0 and display(orig.cell) == display(cell)
             ):
-                xml = orig.xml
+                xml = (
+                    _moved_cell(orig, ref, (src, c), rows, shared, sheet.name) if rows else orig.xml
+                )
             else:
-                xml = _new_cell(p, f"{letter(c)}{r}", cell, orig, book)
+                xml = _new_cell(p, ref, cell, orig, book)
             if xml:
                 cells.append(xml)
                 last_r, last_c = r, max(last_c, c)
-        extra = part.row_attrs.get(r, "")
+        extra = part.row_attrs.get(src, "")
         if cells or extra:
             out.append(
                 f'<{p}row r="{r}"{extra}>' + "".join(cells) + f"</{p}row>"
@@ -392,6 +565,34 @@ def sheet_xml(part: SheetPart, sheet: Sheet, book: Book) -> str:
         xml,
         count=1,
     )
+
+
+_CALC_PR = re.compile(_tag("calcPr") + r"([^>]*?)(/?)>", re.S)
+# what may follow <calcPr> in a workbook, in the schema's order
+_AFTER_CALC = re.compile(
+    r"<(?:[\w.-]+:)?(?:oleSize|customWorkbookViews|pivotCaches|smartTagPr|smartTagTypes"
+    r"|webPublishing|fileRecoveryPr|webPublishObjects|extLst)\b|</(?:[\w.-]+:)?workbook\s*>"
+)
+
+
+def recalc_on_load(workbook: str) -> str:
+    """workbook.xml asking for every formula to be worked out again when it's opened."""
+    m = _CALC_PR.search(workbook)
+    if m:
+        rest = "".join(f' {k}="{v}"' for k, v in attrs(m[1]).items() if k != "fullCalcOnLoad")
+        name = re.match(r"<([\w.-]+:)?calcPr", m[0])
+        p = (name[1] or "") if name else ""
+        return (
+            workbook[: m.start()]
+            + f'<{p}calcPr{rest} fullCalcOnLoad="1"{m[2]}>'
+            + workbook[m.end() :]
+        )
+    at = _AFTER_CALC.search(workbook)
+    if not at:
+        return workbook
+    root = re.search(r"<([\w.-]+:)?workbook\b", workbook)
+    p = (root[1] or "") if root else ""
+    return workbook[: at.start()] + f'<{p}calcPr fullCalcOnLoad="1"/>' + workbook[at.start() :]
 
 
 def _without_calc_chain(entries: dict[str, bytes]) -> None:
@@ -416,6 +617,9 @@ def changed_parts(book: Book, sheets: tuple[Sheet, ...]) -> dict[str, bytes]:
             changed = True
     if changed:
         _without_calc_chain(entries)
+        if "xl/workbook.xml" in entries:
+            text = entries["xl/workbook.xml"].decode("utf-8-sig")
+            entries["xl/workbook.xml"] = recalc_on_load(text).encode("utf-8")
     return entries
 
 

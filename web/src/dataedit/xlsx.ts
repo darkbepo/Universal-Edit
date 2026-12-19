@@ -4,11 +4,15 @@
 // Saving rewrites only the <sheetData> of changed sheets; every other part is copied as it was.
 // A cell still holding what the file had at that place is written back exactly as it was
 // (formula, style); a changed one keeps its place's style; ISO text typed where a date was is
-// stored as a date. When anything changed, calcChain.xml is dropped (Excel rebuilds it).
+// stored as a date. Rows that were inserted, deleted or sorted take their cells (formulas,
+// styles), row height and style along (Sheet.lines); this sheet's references in formulas follow
+// the rows they point at, like Excel does (a deleted row → #REF!), and shared formulas are
+// written out per cell. When anything changed, calcChain.xml is dropped and the workbook asks
+// Excel / LibreOffice to recalculate on opening (fullCalcOnLoad).
 
 import { unzipSync, zipSync } from "fflate";
 import { type Cell, display, isMissing, isNum, NUMBER, sameCell } from "./cells";
-import { letter, type Row, type Sheet, sameSheet } from "./table";
+import { gridLines, letter, type Row, type Sheet, sameSheet } from "./table";
 import { unescape } from "./xmltree";
 
 export const MAX_UNPACKED = 200 * 1024 * 1024; // a bigger workbook is refused (zip bombs)
@@ -29,6 +33,7 @@ export interface SheetPart {
   prefix: string; // "x:" when the file writes its elements with a prefix
   rowAttrs: Map<number, string>;
   cells: Map<string, Original>; // "row:column" → what was there
+  height: number; // the last row number with cells
 }
 
 export interface Book {
@@ -289,7 +294,7 @@ function readSheet(path: string, xml: string, name: string, shared: string[], da
   const grid: Row[] = Array.from({ length: height }, (_, i) => Array.from({ length: width }, (_, j) => rows.get(i + 1)?.get(j) ?? null));
   const columns = grid.length ? grid[0].map(display) : Array<string>(width).fill("");
   const sheet: Sheet = { name, columns, rows: grid.slice(1), typed: true, header: true, tree: false };
-  return [{ path, xml, data, prefix, rowAttrs, cells }, sheet];
+  return [{ path, xml, data, prefix, rowAttrs, cells, height }, sheet];
 }
 
 // ---------------------------------------------------------------------------- writing
@@ -314,26 +319,181 @@ function newCell(p: string, ref: string, cell: Cell, orig: Original | undefined,
   return `<${p}c r="${ref}"${s} t="inlineStr"><${p}is><${p}t xml:space="preserve">${escape(text)}</${p}t></${p}is></${p}c>`;
 }
 
+// ---------------------------------------------------------------------------- moved rows
+const SHEET_REF = "(?:[A-Za-z0-9_.]+|'(?:[^']|'')*')!";
+const ONE_REF = "\\$?[A-Z]{1,3}\\$?[0-9]+";
+const FORMULA_PART = new RegExp(
+  '("(?:[^"]|"")*")' + // a text in quotes: left alone
+    `|(?:(${SHEET_REF})|(?<![A-Za-z0-9_.$:!]))` + // a sheet name, or nothing that joins on
+    `(${ONE_REF})(?::(${ONE_REF}))?(?![A-Za-z0-9_(!:])`,
+  "g",
+);
+const PARTS = /^(\$?)([A-Z]{1,3})(\$?)([0-9]+)$/;
+const F = re(tag("f") + "([^>]*?)(?:/>|>(.*?)" + end("f") + ")", "s");
+export const MAX_ROW = 1048576;
+
+/** Where the file's rows went: `new(r)` for one row (null = deleted), `span(a, b)` for a range
+ * (the smallest and largest new row of what is left, null = all deleted). */
+export class RowMap {
+  readonly shift: number;
+  private readonly to: number[];
+  private readonly lo: number[][];
+  private readonly hi: number[][];
+
+  constructor(lines: readonly number[], readonly height: number) {
+    this.shift = lines.length - height; // rows below the cells move with the inserted ones
+    this.to = Array<number>(height + 1).fill(0);
+    lines.forEach((src, i) => {
+      if (src > 0 && src <= height) this.to[src] = i + 1;
+    });
+    // sparse tables for the smallest / largest new row over a range of old rows
+    const big = MAX_ROW + 1;
+    this.lo = [this.to.map((n) => n || big)];
+    this.hi = [[...this.to]];
+    for (let k = 1; 2 * k <= height + 1; k *= 2) {
+      const lo = this.lo[this.lo.length - 1], hi = this.hi[this.hi.length - 1];
+      this.lo.push(Array.from({ length: lo.length - k }, (_, i) => Math.min(lo[i], lo[i + k])));
+      this.hi.push(Array.from({ length: hi.length - k }, (_, i) => Math.max(hi[i], hi[i + k])));
+    }
+  }
+
+  new(r: number): number | null {
+    if (r > this.height) return r + this.shift;
+    return this.to[r] || null;
+  }
+
+  span(a: number, b: number): [number, number] | null {
+    [a, b] = [Math.min(a, b), Math.max(a, b)];
+    let lo = MAX_ROW + 1, hi = 0;
+    if (b > this.height) [lo, hi] = [Math.max(a, this.height + 1) + this.shift, b + this.shift];
+    if (a <= this.height) {
+      const top = Math.min(b, this.height);
+      const k = Math.floor(Math.log2(top - a + 1));
+      lo = Math.min(lo, this.lo[k][a], this.lo[k][top - 2 ** k + 1]);
+      hi = Math.max(hi, this.hi[k][a], this.hi[k][top - 2 ** k + 1]);
+    }
+    return hi ? [lo, hi] : null;
+  }
+}
+
+function refParts(ref: string): [string, string, string, number] {
+  const m = PARTS.exec(ref)!;
+  return [m[1], m[2], m[3], Number(m[4])];
+}
+
+/** A reference as it reads copied `rows` down and `cols` right ($ parts stay). */
+function shifted(ref: string, rows: number, cols: number): string {
+  let [d1, col, d2, row] = refParts(ref);
+  if (!d1) col = letter(Math.max(0, columnIndex(col) + cols));
+  if (!d2) row = Math.max(1, row + rows);
+  return `${d1}${col}${d2}${row}`;
+}
+
+/** A shared formula's text for a cell `rows` / `cols` away from its first cell. */
+export function copiedFormula(text: string, rows: number, cols: number): string {
+  return text.replace(FORMULA_PART, (all, _q: string, sheet: string | undefined, one: string | undefined, two: string | undefined) => {
+    if (!one) return all;
+    const first = (sheet ?? "") + shifted(one, rows, cols);
+    return two ? `${first}:${shifted(two, rows, cols)}` : first;
+  });
+}
+
+function sheetName(qualifier: string): string {
+  let name = qualifier.slice(0, -1);
+  if (name.startsWith("'")) name = name.slice(1, -1).replaceAll("''", "'");
+  return name.toLowerCase();
+}
+
+/** This sheet's references in a formula (unnamed, or named `own`) pointed at the rows' new
+ * places; other sheets' are left alone. */
+export function movedFormula(text: string, rows: RowMap, own = ""): string {
+  return text.replace(FORMULA_PART, (all, _q: string, sheet: string | undefined, one: string | undefined, two: string | undefined) => {
+    if (!one || (sheet && sheetName(sheet) !== own.toLowerCase())) return all;
+    const q = sheet ?? "";
+    const [d1, c1, d2, r1] = refParts(one);
+    if (!two) {
+      const n = rows.new(r1);
+      return n ? `${q}${d1}${c1}${d2}${n}` : "#REF!";
+    }
+    const [e1, c2, e2, r2] = refParts(two);
+    const span = rows.span(r1, r2);
+    if (span === null) return "#REF!";
+    const [a, b] = r1 <= r2 ? span : [span[1], span[0]];
+    return `${q}${d1}${c1}${d2}${a}:${e1}${c2}${e2}${b}`;
+  });
+}
+
+/** An array formula's ref="D2:D5" after the move (kept when it can't be moved). */
+function movedRange(ref: string, rows: RowMap): string {
+  if (!ref.split(":").every((p) => PARTS.test(p))) return ref;
+  const out = movedFormula(ref, rows);
+  return out.includes("#REF!") ? ref : out;
+}
+
+/** si → [text, row, column] of each shared formula's first cell. */
+function sharedFormulas(part: SheetPart): Map<string, [string, number, number]> {
+  const out = new Map<string, [string, number, number]>();
+  for (const [key, orig] of part.cells) {
+    const f = new RegExp(F.source, "s").exec(orig.xml);
+    const a = f ? attrs(f[1]) : null;
+    if (f && f[2] && a!.get("t") === "shared" && a!.has("si")) {
+      const [r, c] = key.split(":").map(Number);
+      out.set(a!.get("si")!, [unescape(f[2]), r, c]);
+    }
+  }
+  return out;
+}
+
+const escapeFormula = (text: string) => text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+
+/** The original cell at its new place: reference renumbered, formula pointed along. */
+function movedCell(orig: Original, ref: string, at: [number, number], rows: RowMap, shared: Map<string, [string, number, number]>, own: string): string {
+  const xml = orig.xml.replace(/(<(?:[\w.-]+:)?c\b[^>]*?\br=)"[^"]*"/, (_, head: string) => `${head}"${ref}"`);
+  const f = new RegExp(F.source, "s").exec(xml);
+  if (!f) return xml;
+  let a = attrs(f[1]);
+  let text = unescape(f[2] ?? "");
+  const p = /^<([\w.-]+:)?/.exec(f[0])?.[1] ?? "";
+  const t = a.get("t");
+  if (t === "shared") {
+    const first = shared.get(a.get("si") ?? "");
+    if (!first) return xml;
+    text = copiedFormula(first[0], at[0] - first[1], at[1] - first[2]);
+    a = new Map([...a].filter(([k]) => k !== "t" && k !== "si" && k !== "ref"));
+  } else if (t === "array" && a.has("ref")) {
+    a.set("ref", movedRange(a.get("ref")!, rows));
+  } else if (t !== undefined && t !== "normal") {
+    return xml; // data tables: left as they were
+  }
+  const kept = [...a].map(([k, v]) => ` ${k}="${v}"`).join("");
+  const newF = `<${p}f${kept}>${escapeFormula(movedFormula(text, rows, own))}</${p}f>`;
+  return xml.slice(0, f.index) + newF + xml.slice(f.index + f[0].length);
+}
+
 /** The sheet part with its cells rewritten from `sheet`. */
 export function sheetXml(part: SheetPart, sheet: Sheet, book: Book): string {
   const p = part.prefix;
   const grid: Row[] = sheet.header ? [sheet.columns.map((n) => (n ? n : null)), ...sheet.rows] : [...sheet.rows];
+  const lines = gridLines(sheet);
+  const rows = sheet.lines ? new RowMap(lines, part.height) : null;
+  const shared = rows ? sharedFormulas(part) : new Map<string, [string, number, number]>();
   const out: string[] = [];
   let lastR = 0, lastC = -1;
   grid.forEach((row, i) => {
-    const r = i + 1;
+    const r = i + 1, src = lines[i];
     const cells: string[] = [];
     row.forEach((cell, c) => {
-      const orig = part.cells.get(`${r}:${c}`);
+      const orig = part.cells.get(`${src}:${c}`);
+      const ref = `${letter(c)}${r}`;
       const same = orig !== undefined && (sameCell(orig.cell, cell) || (sheet.header && i === 0 && display(orig.cell) === display(cell)));
-      const xml = same ? orig!.xml : newCell(p, `${letter(c)}${r}`, cell, orig, book);
+      const xml = same ? (rows ? movedCell(orig!, ref, [src, c], rows, shared, sheet.name) : orig!.xml) : newCell(p, ref, cell, orig, book);
       if (xml) {
         cells.push(xml);
         lastR = r;
         lastC = Math.max(lastC, c);
       }
     });
-    const extra = part.rowAttrs.get(r) ?? "";
+    const extra = part.rowAttrs.get(src) ?? "";
     if (cells.length || extra) out.push(cells.length ? `<${p}row r="${r}"${extra}>${cells.join("")}</${p}row>` : `<${p}row r="${r}"${extra}/>`);
   });
   const data = out.length ? `<${p}sheetData>${out.join("")}</${p}sheetData>` : `<${p}sheetData/>`;
@@ -341,6 +501,24 @@ export function sheetXml(part: SheetPart, sheet: Sheet, book: Book): string {
   const xml = part.xml.slice(0, a) + data + part.xml.slice(b);
   const ref = lastC >= 0 && !(lastR === 1 && lastC === 0) ? `A1:${letter(lastC)}${lastR}` : "A1";
   return xml.replace(new RegExp("(" + tag("dimension") + '[^>]*?\\bref=)"[^"]*"'), (_, head: string) => `${head}"${ref}"`);
+}
+
+const CALC_PR = new RegExp(tag("calcPr") + "([^>]*?)(/?)>", "s");
+// what may follow <calcPr> in a workbook, in the schema's order
+const AFTER_CALC = /<(?:[\w.-]+:)?(?:oleSize|customWorkbookViews|pivotCaches|smartTagPr|smartTagTypes|webPublishing|fileRecoveryPr|webPublishObjects|extLst)\b|<\/(?:[\w.-]+:)?workbook\s*>/;
+
+/** workbook.xml asking for every formula to be worked out again when it's opened. */
+export function recalcOnLoad(workbook: string): string {
+  const m = CALC_PR.exec(workbook);
+  if (m) {
+    const rest = [...attrs(m[1])].filter(([k]) => k !== "fullCalcOnLoad").map(([k, v]) => ` ${k}="${v}"`).join("");
+    const p = /^<([\w.-]+:)?calcPr/.exec(m[0])?.[1] ?? "";
+    return workbook.slice(0, m.index) + `<${p}calcPr${rest} fullCalcOnLoad="1"${m[2]}>` + workbook.slice(m.index + m[0].length);
+  }
+  const at = AFTER_CALC.exec(workbook);
+  if (!at) return workbook;
+  const p = /<([\w.-]+:)?workbook\b/.exec(workbook)?.[1] ?? "";
+  return workbook.slice(0, at.index) + `<${p}calcPr fullCalcOnLoad="1"/>` + workbook.slice(at.index);
 }
 
 const encoder = new TextEncoder();
@@ -368,7 +546,11 @@ export function changedParts(book: Book, sheets: readonly Sheet[]): Map<string, 
       changed = true;
     }
   });
-  if (changed) withoutCalcChain(entries);
+  if (changed) {
+    withoutCalcChain(entries);
+    const workbook = entries.get("xl/workbook.xml");
+    if (workbook) entries.set("xl/workbook.xml", encoder.encode(recalcOnLoad(decoder.decode(workbook).replace(/^\uFEFF/, ""))));
+  }
   return entries;
 }
 

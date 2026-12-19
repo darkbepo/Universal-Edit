@@ -47,6 +47,7 @@ def enc_sheet(s: table.Sheet) -> dict:
         "typed": s.typed,
         "header": s.header,
         "tree": s.tree,
+        **({"lines": list(s.lines)} if s.lines is not None else {}),
     }
 
 
@@ -329,3 +330,65 @@ def test_comma_csv_keeps_comma_numbers_as_text():
 def test_comma_value(text, value):
     assert table.comma_value(text, False) == value
     assert table.comma_value(text, True) is None
+
+
+def _people_book() -> bytes:
+    import datetime
+
+    from openpyxl import Workbook
+
+    wb = Workbook()
+    ws = wb.active
+    ws.append(["name", "age", "born", "double"])
+    ws.append(["Cy", 3, datetime.date(2020, 1, 2), "=B2*2"])
+    ws.append(["Ann", 10, datetime.date(2021, 5, 6), "=B3*2"])
+    ws.append(["Bob", 7, datetime.date(2019, 7, 8), "=B4*2"])
+    ws.append(["total", "=SUM(B2:B4)", None, "=Sheet!B2+$B$3"])
+    ws.row_dimensions[3].height = 40
+    buf = BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
+def test_excel_rows_take_formulas_dates_and_heights_along() -> None:
+    import datetime
+
+    from openpyxl import load_workbook
+
+    opened = io.open_bytes(_people_book(), "xlsx")
+    sheet = table.insert_rows(opened.doc.sheets[0], 0)  # a new first row
+    sheet = table.set_cell(sheet, 0, 0, "Dee")
+    sheet = table.delete_rows(sheet, [2])  # Ann (row 3 of the file) goes
+    saved = io.to_bytes(opened, table.with_sheet(opened.doc, 0, sheet))
+    ws = load_workbook(BytesIO(saved)).active
+    assert [c.value for c in ws[3]] == ["Cy", 3, datetime.datetime(2020, 1, 2), "=B3*2"]
+    assert [c.value for c in ws[4]] == ["Bob", 7, datetime.datetime(2019, 7, 8), "=B4*2"]
+    assert ws["B5"].value == "=SUM(B3:B4)" and ws["D5"].value == "=Sheet!B3+#REF!"
+    assert all(ws.row_dimensions[r].height is None for r in range(1, 6))
+    assert b'fullCalcOnLoad="1"' in zipfile.ZipFile(BytesIO(saved)).read("xl/workbook.xml")
+
+
+def test_excel_sort_keeps_formulas_with_their_rows() -> None:
+    from openpyxl import load_workbook
+
+    opened = io.open_bytes(_people_book(), "xlsx")
+    sheet = table.sort_rows(opened.doc.sheets[0], 0)  # Ann, Bob, Cy, total
+    saved = io.to_bytes(opened, table.with_sheet(opened.doc, 0, sheet))
+    ws = load_workbook(BytesIO(saved)).active
+    assert [ws.cell(r, 1).value for r in range(2, 6)] == ["Ann", "Bob", "Cy", "total"]
+    assert [ws.cell(r, 4).value for r in range(2, 5)] == ["=B2*2", "=B3*2", "=B4*2"]
+    assert ws["B5"].value == "=SUM(B2:B4)" and ws.row_dimensions[2].height == 40
+
+
+def test_excel_shared_formulas_are_written_out_when_rows_move() -> None:
+    assert xlsx.copied_formula('B2*2+$C$1+SUM(A1:A2)+"B2"', 2, 1) == ('C4*2+$C$1+SUM(B3:B4)+"B2"')
+    rows = xlsx.RowMap((1, 3, 0, 2), 3)  # row 2 moved below a new row, file row 4+ down by one
+    assert xlsx.moved_formula("A2+A3+SUM(A1:A3)+A9+LOG10(1)+X!A2", rows) == (
+        "A4+A2+SUM(A1:A4)+A10+LOG10(1)+X!A2"
+    )
+    assert xlsx.moved_formula("'Ann''s'!A2+'ANN''S'!A3+Other!A2", rows, "Ann's") == (
+        "'Ann''s'!A4+'ANN''S'!A2+Other!A2"
+    )
+    assert xlsx.copied_formula("Other!A1", 1, 0) == "Other!A2"
+    assert xlsx.moved_formula("A2", xlsx.RowMap((1, 3), 3)) == "#REF!"
+    assert xlsx.moved_formula("SUM(A2:A2)", xlsx.RowMap((1, 3), 3)) == "SUM(#REF!)"

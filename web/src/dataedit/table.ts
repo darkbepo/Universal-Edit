@@ -17,6 +17,9 @@ export interface Sheet {
   readonly typed: boolean; // cells keep their kind (JSON …); false = every cell is text (CSV / TSV)
   readonly header: boolean; // CSV / TSV / XLSX: the first row holds the column names
   readonly tree: boolean; // JSON / YAML / XML: columns are keys (named, unique; no header switch)
+  // The file row (from 1) each line came from: the header line first when there is one, then
+  // the rows; 0 = added. null / missing = every line where it was read (only Excel saving uses it).
+  readonly lines?: readonly number[] | null;
 }
 
 export interface DataDoc {
@@ -34,11 +37,25 @@ export function sameSheet(a: Sheet, b: Sheet): boolean {
   if (a === b) return true;
   if (a.name !== b.name || a.typed !== b.typed || a.header !== b.header || a.tree !== b.tree) return false;
   if (a.columns.length !== b.columns.length || a.columns.some((c, i) => c !== b.columns[i])) return false;
+  const la = a.lines ?? null, lb = b.lines ?? null;
+  if (la !== lb && (la === null || lb === null || la.length !== lb.length || la.some((n, i) => n !== lb[i]))) return false;
   return a.rows.length === b.rows.length && a.rows.every((r, i) => sameRow(r, b.rows[i]));
 }
 
 export function sameDoc(a: DataDoc, b: DataDoc): boolean {
   return a === b || (a.format === b.format && a.sheets.length === b.sheets.length && a.sheets.every((s, i) => sameSheet(s, b.sheets[i])));
+}
+
+/** Where each line (header first, when there is one) came from in the file; 0 = added. */
+export function gridLines(sheet: Sheet): readonly number[] {
+  if (sheet.lines) return sheet.lines;
+  return Array.from({ length: sheet.rows.length + (sheet.header ? 1 : 0) }, (_, i) => i + 1);
+}
+
+/** `sheet` with `changes` and `lines` (null again when they are back in order). */
+function withLines(sheet: Sheet, lines: readonly number[], changes: Partial<Sheet>): Sheet {
+  const { lines: _, ...rest } = { ...sheet, ...changes };
+  return lines.every((n, i) => n === i + 1) ? rest : { ...rest, lines };
 }
 
 export function withSheet(doc: DataDoc, i: number, sheet: Sheet): DataDoc {
@@ -101,12 +118,18 @@ export function insertRows(sheet: Sheet, at: number, count = 1): Sheet {
   at = Math.max(0, Math.min(at, sheet.rows.length));
   checkSize(sheet.columns.length, sheet.rows.length + count);
   const empty: Row = sheet.columns.map(() => blankOf(sheet));
-  return { ...sheet, rows: [...sheet.rows.slice(0, at), ...Array.from({ length: count }, () => empty), ...sheet.rows.slice(at)] };
+  const lines = gridLines(sheet), h = sheet.header ? 1 : 0;
+  return withLines(sheet, [...lines.slice(0, at + h), ...Array<number>(count).fill(0), ...lines.slice(at + h)], {
+    rows: [...sheet.rows.slice(0, at), ...Array.from({ length: count }, () => empty), ...sheet.rows.slice(at)],
+  });
 }
 
 export function deleteRows(sheet: Sheet, indices: Iterable<number>): Sheet {
   const gone = new Set(indices);
-  return { ...sheet, rows: sheet.rows.filter((_, i) => !gone.has(i)) };
+  const lines = gridLines(sheet), h = sheet.header ? 1 : 0;
+  return withLines(sheet, [...lines.slice(0, h), ...lines.slice(h).filter((_, i) => !gone.has(i))], {
+    rows: sheet.rows.filter((_, i) => !gone.has(i)),
+  });
 }
 
 // ---------------------------------------------------------------------------- columns
@@ -153,12 +176,17 @@ export function renameColumn(sheet: Sheet, c: number, name: string): Sheet {
 /** CSV / TSV / XLSX: the first row becomes the column names, or the names become the first row. */
 export function setHeader(sheet: Sheet, on: boolean): Sheet {
   if (sheet.tree || on === sheet.header) return sheet;
+  const lines = gridLines(sheet);
   if (on) {
     const first = sheet.rows.length ? sheet.rows[0] : sheet.columns.map(() => "");
-    return { ...sheet, header: true, columns: first.map(display), rows: sheet.rows.slice(1) };
+    return withLines(sheet, sheet.rows.length ? lines : [0], { header: true, columns: first.map(display), rows: sheet.rows.slice(1) });
   }
   const firstRow: Row = sheet.columns.map((n) => (sheet.typed ? guess(n) : n));
-  return { ...sheet, header: false, columns: sheet.columns.map(() => ""), rows: sheet.columns.length ? [firstRow, ...sheet.rows] : sheet.rows };
+  return withLines(sheet, sheet.columns.length ? lines : lines.slice(1), {
+    header: false,
+    columns: sheet.columns.map(() => ""),
+    rows: sheet.columns.length ? [firstRow, ...sheet.rows] : sheet.rows,
+  });
 }
 
 // ---------------------------------------------------------------------------- sorting
@@ -210,10 +238,13 @@ export const isBlank = (cell: Cell) => display(cell) === "";
 
 /** Stable: equal cells keep their order; blank cells go last either way. */
 export function sortRows(sheet: Sheet, c: number, descending = false, decimalComma = false): Sheet {
-  const full = sheet.rows.filter((r) => !isBlank(r[c])).map((r) => [sortKey(r[c], sheet.typed, decimalComma), r] as const);
-  const empty = sheet.rows.filter((r) => isBlank(r[c]));
+  const rows = sheet.rows;
+  const full = rows.flatMap((r, i) => (isBlank(r[c]) ? [] : [[sortKey(r[c], sheet.typed, decimalComma), i] as const]));
+  const empty = rows.flatMap((r, i) => (isBlank(r[c]) ? [i] : []));
   full.sort((a, b) => (descending ? -1 : 1) * compareKeys(a[0], b[0]));
-  return { ...sheet, rows: [...full.map(([, r]) => r), ...empty] };
+  const order = [...full.map(([, i]) => i), ...empty];
+  const lines = gridLines(sheet), h = sheet.header ? 1 : 0;
+  return withLines(sheet, [...lines.slice(0, h), ...order.map((i) => lines[h + i])], { rows: order.map((i) => rows[i]) });
 }
 
 // ---------------------------------------------------------------------------- find

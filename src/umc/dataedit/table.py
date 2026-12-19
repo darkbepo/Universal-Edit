@@ -37,6 +37,9 @@ class Sheet:
     typed: bool  # cells keep their kind (JSON …); False = every cell is text (CSV / TSV)
     header: bool = True  # CSV / TSV / XLSX: the first row holds the column names
     tree: bool = False  # JSON / YAML / XML: columns are keys (named, unique; no header switch)
+    # The file row (from 1) each line came from: the header line first when there is one, then
+    # the rows; 0 = added. None = every line where it was read (only Excel saving uses it).
+    lines: tuple[int, ...] | None = None
 
     @property
     def blank(self) -> Cell:
@@ -48,6 +51,19 @@ class Sheet:
 class DataDoc:
     format: str  # "csv", "tsv", "json"
     sheets: tuple[Sheet, ...]
+
+
+def grid_lines(sheet: Sheet) -> tuple[int, ...]:
+    """Where each line (header first, when there is one) came from in the file; 0 = added."""
+    if sheet.lines is not None:
+        return sheet.lines
+    return tuple(range(1, len(sheet.rows) + sheet.header + 1))
+
+
+def _with_lines(sheet: Sheet, lines: tuple[int, ...], **changes) -> Sheet:
+    """``sheet`` with ``changes`` and ``lines`` (None again when they are back in order)."""
+    kept = None if lines == tuple(range(1, len(lines) + 1)) else lines
+    return replace(sheet, lines=kept, **changes)
 
 
 def with_sheet(doc: DataDoc, i: int, sheet: Sheet) -> DataDoc:
@@ -104,12 +120,22 @@ def insert_rows(sheet: Sheet, at: int, count: int = 1) -> Sheet:
     at = max(0, min(at, len(sheet.rows)))
     _check_size(len(sheet.columns), len(sheet.rows) + count)
     empty = (sheet.blank,) * len(sheet.columns)
-    return replace(sheet, rows=(*sheet.rows[:at], *([empty] * count), *sheet.rows[at:]))
+    lines, h = grid_lines(sheet), int(sheet.header)
+    return _with_lines(
+        sheet,
+        (*lines[: at + h], *((0,) * count), *lines[at + h :]),
+        rows=(*sheet.rows[:at], *([empty] * count), *sheet.rows[at:]),
+    )
 
 
 def delete_rows(sheet: Sheet, indices: Iterable[int]) -> Sheet:
     gone = set(indices)
-    return replace(sheet, rows=tuple(r for i, r in enumerate(sheet.rows) if i not in gone))
+    lines, h = grid_lines(sheet), int(sheet.header)
+    return _with_lines(
+        sheet,
+        (*lines[:h], *(n for i, n in enumerate(lines[h:]) if i not in gone)),
+        rows=tuple(r for i, r in enumerate(sheet.rows) if i not in gone),
+    )
 
 
 # ---------------------------------------------------------------------------- columns
@@ -165,13 +191,17 @@ def set_header(sheet: Sheet, on: bool) -> Sheet:
     first row."""
     if sheet.tree or on == sheet.header:
         return sheet
+    lines = grid_lines(sheet)
     if on:
         first = sheet.rows[0] if sheet.rows else ("",) * len(sheet.columns)
         columns = tuple(display(c) for c in first)
-        return replace(sheet, header=True, columns=columns, rows=sheet.rows[1:])
+        return _with_lines(
+            sheet, lines if sheet.rows else (0,), header=True, columns=columns, rows=sheet.rows[1:]
+        )
     first_row = tuple(guess(n) if sheet.typed else n for n in sheet.columns)
-    return replace(
+    return _with_lines(
         sheet,
+        lines if sheet.columns else lines[1:],
         header=False,
         columns=("",) * len(sheet.columns),
         rows=(first_row, *sheet.rows) if sheet.columns else sheet.rows,
@@ -221,10 +251,15 @@ def is_blank(cell: Cell) -> bool:
 
 def sort_rows(sheet: Sheet, c: int, descending: bool = False, decimal_comma: bool = False) -> Sheet:
     """Stable: equal cells keep their order; blank cells go last either way."""
-    full = [r for r in sheet.rows if not is_blank(r[c])]
-    empty = [r for r in sheet.rows if is_blank(r[c])]
-    full.sort(key=lambda r: sort_key(r[c], sheet.typed, decimal_comma), reverse=descending)
-    return replace(sheet, rows=(*full, *empty))
+    rows = sheet.rows
+    full = [i for i, r in enumerate(rows) if not is_blank(r[c])]
+    empty = [i for i, r in enumerate(rows) if is_blank(r[c])]
+    full.sort(key=lambda i: sort_key(rows[i][c], sheet.typed, decimal_comma), reverse=descending)
+    order = (*full, *empty)
+    lines, h = grid_lines(sheet), int(sheet.header)
+    return _with_lines(
+        sheet, (*lines[:h], *(lines[h + i] for i in order)), rows=tuple(rows[i] for i in order)
+    )
 
 
 # ---------------------------------------------------------------------------- find
