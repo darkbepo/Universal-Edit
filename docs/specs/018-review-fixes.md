@@ -1,6 +1,6 @@
 # 018: Fix what the big review found broken
 
-Status: in-progress
+Status: done
 Blocked by: None
 Milestone: M8
 Goals: G2, G3

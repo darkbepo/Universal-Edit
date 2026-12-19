@@ -1,5 +1,12 @@
 # Session log
 
+## 2026-12-19: Fixes from the big review (spec 018)
+- By: Claude Code · cloud · 2026-12-19 16:30
+- Done: Ran every conversion with defaults, the self-test and every editor with real files, and fixed what broke in four batches: images (16-bit and big pictures, EXIF / ICC, OCR of TIFF pages), converters (subtitle time shift, negative trim times, Pandoc metadata, archive paths, half-written outputs removed), editors (Excel row moves and formulas, YAML tags, multi-line SVG text, subtitle positions, files changed on disk, pasting audio at another rate) and the shell (Quick Convert messages, Properties renaming, status text, output folder problems).
+- Next: Release 1.2.4 so beslintu gets specs 017 and 018, then check on beslintu. Still open: Excel merged cells / names keep old row numbers, web archive repack drops empty folders, web document editor's false header warning, web editors drop photo metadata.
+- Blockers: None
+- Spec status: 018 done (tickets 01-04).
+
 ## 2026-12-19: Linux fixes for beslintu (spec 017)
 - By: Claude Code · cloud · 2026-12-19 13:00
 - Done: Audited the app for Ubuntu 26.04 / GNOME 50 Wayland / Danish locale (beslintu's log, Linux test run, read-through) and fixed all eight tickets: update check (rate limits, .deb-only updates, restart), Wayland window raising + portal file dialogs + Wayland plugins, archive drag-out, Danish locale (RAR dates, LibreOffice CSV, number boxes, code font, decimal-comma sort), editor fonts (.ttc / variable) and fractional-scaling smoothing, converter fixes (loudnorm rate, Opus/MP3/AC-3 rates, missing FFmpeg, snap/flatpak LibreOffice and Calibre), big temp files off tmpfs.
