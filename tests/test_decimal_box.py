@@ -39,3 +39,8 @@ def test_english_locale_unchanged(qtbot):
     box = _box(qtbot)
     box.setLocale(QLocale(QLocale.Language.English, QLocale.Country.UnitedStates))
     assert _type(qtbot, box, "4.5") == 4.5
+
+
+def test_a_dot_beside_a_comma_is_the_group_separator(qtbot):
+    box = _box(qtbot)
+    assert box.valueFromText("1.234,5") == 1234.5

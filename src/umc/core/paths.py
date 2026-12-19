@@ -111,6 +111,10 @@ def _mount_type(path: Path, mounts: Path) -> str | None:
     return kind
 
 
+def _is_root() -> bool:
+    return hasattr(os, "geteuid") and os.geteuid() == 0
+
+
 def use_disk_temp(
     mounts: Path = Path("/proc/mounts"), env: dict[str, str] | None = None
 ) -> Path | None:
@@ -122,6 +126,8 @@ def use_disk_temp(
     env = os.environ if env is None else env
     if not sys.platform.startswith("linux") or any(env.get(v) for v in ("TMPDIR", "TEMP", "TMP")):
         return None
+    if _is_root():
+        return None  # root (the .deb's prerm --unregister): never leave folders in /root
     current = Path(tempfile.gettempdir()).resolve()
     if _mount_type(current, mounts) != "tmpfs":
         return None

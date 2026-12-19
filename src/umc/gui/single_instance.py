@@ -119,10 +119,23 @@ def _offer(message: dict, name: str | None, timeout_s: float) -> str:
     """ "ok" (a running copy took it), "absent" (nobody listens) or "silent" (connected, but
     no answer in time)."""
     data = (json.dumps(with_activation(message)) + "\n").encode("utf-8")
-    connected, reply = _exchange(_server_address(name or server_name()), data, timeout_s)
-    if not connected:
-        return "absent"
-    return "ok" if reply.startswith(ACK) else "silent"
+    for address in _addresses(name or server_name()):
+        connected, reply = _exchange(address, data, timeout_s)
+        if connected:
+            return "ok" if reply.startswith(ACK) else "silent"
+    return "absent"
+
+
+def _addresses(name: str) -> list[str]:
+    """Where a running copy may listen: ours, then (Linux) Qt's temp folder, where copies
+    before 1.2.4 listened — so a start right after an upgrade still reaches the old window."""
+    first = _server_address(name)
+    if sys.platform == "win32":
+        return [first]
+    from PySide6.QtCore import QDir
+
+    old = QDir.tempPath().rstrip("/") + "/" + name
+    return [first] if old == first else [first, old]
 
 
 def send_to_running(message: dict, name: str | None = None, timeout_ms: int = 8000) -> bool:

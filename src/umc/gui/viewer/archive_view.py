@@ -547,6 +547,18 @@ class ArchiveView(QWidget):
         runs ``retry``; other problems are shown in plain words."""
         if self.job is not None:
             return
+        # Files being unpacked for a drag: stop that first, and let this job wait for its
+        # thread, so a change never replaces the archive while it's still open (Windows
+        # refuses the replace; Linux would unpack from the old file).
+        prep_job = self._prep.job if self._prep is not None else None
+        self._drop_prep()
+        if prep_job is not None and prep_job.thread.is_alive():
+            inner = fn
+
+            def fn(progress, cancel, inner=inner, prep_thread=prep_job.thread):
+                prep_thread.join()
+                return inner(progress, cancel)
+
         job = Job(fn, daemon=quiet)
         self.job = job
         self.job_quiet = quiet
@@ -729,8 +741,8 @@ class ArchiveView(QWidget):
     def prepare_drag(self, names: list[str], wanted: bool = False) -> DragPrep | None:
         """Unpack ``names`` (in the folder shown) into the viewer's temporary folder in the
         background; ``wanted``: the user tried to drag them, so progress and problems show."""
-        if self.path is None or self.tree is None or not names:
-            return None
+        if self.path is None or self.tree is None or not names or self.busy():
+            return None  # busy: the archive may be changing under it
         key = self._drag_key(names)
         prep = self._prep
         if prep is None or prep.key != key:

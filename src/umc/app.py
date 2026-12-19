@@ -124,8 +124,9 @@ def main(argv: list[str] | None = None) -> int:
     restore_child_library_path()
     from umc.core.paths import use_disk_temp
 
-    use_disk_temp()  # Linux: big temporary work off a RAM /tmp (tmpfs)
     args = sys.argv[1:] if argv is None else argv[1:]
+    if args[:1] not in (["--register"], ["--unregister"]):
+        use_disk_temp()  # Linux: big temporary work off a RAM /tmp (tmpfs)
     if args[:1] == ["--self-test"]:
         from umc.core.addons import activate_all
         from umc.selftest import run

@@ -17,6 +17,7 @@ from umc.gui.single_instance import InstanceServer
 log = logging.getLogger(__name__)
 
 GROUP_SECONDS = 3.0  # right-clicked files arriving this close together share one window
+ACTIVATION_SECONDS = GROUP_SECONDS + 2  # how long a handed-over start's token may raise a window
 
 
 class AppController(QObject):
@@ -29,6 +30,7 @@ class AppController(QObject):
         self.quick = None  # the Quick Convert window (one, reused)
         self.updates = None  # update_dialog.BackgroundCheck, once started
         self._activation: dict[str, str] = {}  # the handing-over start's tokens (Wayland)
+        self._activation_until = 0.0
         self.server = InstanceServer(self)
         self.server.message_received.connect(self._on_message)
         if listen:
@@ -41,10 +43,10 @@ class AppController(QObject):
             if isinstance(tokens, dict)
             else {}
         )
-        try:
-            self._dispatch(msg)
-        finally:
-            self._activation = {}
+        # Kept a few seconds, not just for this call: right-clicked files are grouped for 3 s
+        # before their window shows, and that window needs the token too.
+        self._activation_until = time.monotonic() + ACTIVATION_SECONDS
+        self._dispatch(msg)
 
     def _dispatch(self, msg: dict) -> None:
         if isinstance(msg.get("view"), str):
@@ -166,7 +168,9 @@ class AppController(QObject):
         the start that asked for it: the second start's XDG_ACTIVATION_TOKEN (sent with its
         message) is put in our environment for this one show / activation — Qt's Wayland plugin
         reads it from there (a new window when it maps, a shown one in activateWindow)."""
-        token = self._activation.get("XDG_ACTIVATION_TOKEN", "")
+        token = ""
+        if time.monotonic() < self._activation_until:
+            token = self._activation.get("XDG_ACTIVATION_TOKEN", "")
         self._activation = {}  # one token, one window
         if token:
             os.environ["XDG_ACTIVATION_TOKEN"] = token

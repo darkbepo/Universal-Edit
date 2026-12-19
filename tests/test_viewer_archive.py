@@ -426,6 +426,32 @@ def test_a_drag_of_something_not_ready_gets_it_ready_for_the_next(
     _idle(qtbot, viewer)
 
 
+def test_a_change_waits_for_files_being_unpacked_for_a_drag(qtbot, viewer, zipped, monkeypatch):
+    import threading
+
+    from umc.gui.viewer import archive_view
+
+    viewer.open_path(zipped)
+    _listed(qtbot, viewer)
+    release, order = threading.Event(), []
+
+    def slow_extract(*args, **kwargs):
+        release.wait(10)
+        order.append("unpacked")
+        return []
+
+    monkeypatch.setattr(archive_view.engine, "extract", slow_extract)
+    archive = viewer.archive
+    archive.prepare_drag(["top.txt"])
+    assert archive._prep is not None
+    archive._run("Changing…", lambda progress, cancel: order.append("changed"), lambda _r: None)
+    assert archive._prep is None  # the drag files are dropped
+    assert archive.prepare_drag(["top.txt"]) is None  # and not unpacked while it changes
+    release.set()
+    _idle(qtbot, viewer)
+    assert order == ["unpacked", "changed"]
+
+
 def test_drag_from_a_locked_archive_asks_for_the_password(qtbot, viewer, tree_src, tmp_path):
     from PySide6.QtCore import Qt
 

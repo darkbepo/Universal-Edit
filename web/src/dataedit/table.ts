@@ -172,7 +172,7 @@ function natural(text: string): Part[] {
 
 /** "1,5" / "-1.234,5": a number written with a decimal comma (Danish, German … CSV files,
  * which are separated by ";"). Only with a comma: "1.234" stays one point two three four. */
-export const DECIMAL_COMMA = /^-?(?:0|[1-9]\d{0,2}(?:\.\d{3})+|[1-9]\d*),\d+$/;
+export const DECIMAL_COMMA = /^-?(?:0|[1-9][0-9]{0,2}(?:\.[0-9]{3})+|[1-9][0-9]*),[0-9]+$/;
 
 /** The number a text cell like "1.234,5" sorts by (null for anything else). */
 export function commaValue(cell: Cell, typed: boolean): number | null {

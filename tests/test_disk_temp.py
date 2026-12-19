@@ -12,6 +12,11 @@ from umc.core import cleanup, paths
 pytestmark = pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux only")
 
 
+@pytest.fixture(autouse=True)
+def not_root(monkeypatch):
+    monkeypatch.setattr(paths, "_is_root", lambda: False)  # CI containers may run as root
+
+
 @pytest.fixture
 def restore_tempdir():
     before = tempfile.tempdir
@@ -102,3 +107,10 @@ def test_cleanup_sweeps_old_and_new_temp(tmp_path, restore_tempdir, monkeypatch)
     assert {old, new, snap} <= set(cleanup.temp_dirs())
     cleanup.sweep_leftovers()
     assert not any(d.exists() for d in leftovers)
+
+
+def test_root_keeps_the_system_temp(tmp_path, restore_tempdir, monkeypatch):
+    # the .deb's prerm runs --unregister as root: nothing may be left in /root/.cache
+    monkeypatch.setattr(paths, "_is_root", lambda: True)
+    assert paths.use_disk_temp(_mounts(tmp_path, "tmpfs"), {"HOME": str(tmp_path)}) is None
+    assert not (tmp_path / ".cache").exists()

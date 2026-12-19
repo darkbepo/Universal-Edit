@@ -353,9 +353,29 @@ def test_linux_update_restarts_by_itself(qtbot, monkeypatch):
     qtbot.waitUntil(lambda: "restarts now" in d.title.text(), timeout=5000)
     assert not d.restart_button.isHidden() and not d.close_button.isEnabled()
     assert d.update_button.isHidden() and d.check_button.isHidden()
+    monkeypatch.setattr(update_dialog, "QUIT_REFUSED_MS", 60_000)
     qtbot.waitUntil(lambda: "quit" in calls, timeout=5000)
-    d.restart_button.click()  # pressed too: still only one new copy
-    assert calls == [("install", report.app, []), "restart", "quit"]
+    assert "restart" not in calls  # the new copy starts only when this one really quits
+    d.restart_button.click()  # pressed too: still only one quit
+    d._start_new_copy()  # what aboutToQuit runs
+    assert calls == [("install", report.app, []), "quit", "restart"]
+    d._restarting = False  # never start a real copy when the test app ends
+
+
+def test_restart_waits_when_a_window_refuses_to_close(qtbot, monkeypatch):
+    from umc.gui import update_dialog
+
+    calls = []
+    monkeypatch.setattr(updater, "restart_app", lambda: calls.append("restart"))
+    monkeypatch.setattr(update_dialog.QApplication, "quit", lambda: calls.append("quit"))
+    monkeypatch.setattr(update_dialog, "QUIT_REFUSED_MS", 10)
+    d = update_dialog.UpdateDialog(report=updater.Report())
+    qtbot.addWidget(d)
+    d.restart()
+    qtbot.waitUntil(lambda: "other windows" in d.status.text(), timeout=5000)
+    assert not d.restart_button.isHidden()
+    d._start_new_copy()  # a later, ordinary quit: no new copy
+    assert calls == ["quit"]
 
 
 def _clear_update_settings():

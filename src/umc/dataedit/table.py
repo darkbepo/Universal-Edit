@@ -192,7 +192,7 @@ def _natural(text: str) -> tuple[tuple[int, float, str], ...]:
 
 # "1,5" / "-1.234,5": a number written with a decimal comma (Danish, German … CSV files, which
 # are separated by ";"). Only with a comma: "1.234" stays one point two three four.
-DECIMAL_COMMA = re.compile(r"-?(?:0|[1-9]\d{0,2}(?:\.\d{3})+|[1-9]\d*),\d+")
+DECIMAL_COMMA = re.compile(r"-?(?:0|[1-9][0-9]{0,2}(?:\.[0-9]{3})+|[1-9][0-9]*),[0-9]+")
 
 
 def comma_value(cell: Cell, typed: bool) -> float | None:

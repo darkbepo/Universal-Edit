@@ -18,8 +18,8 @@ class DecimalSpinBox(QDoubleSpinBox):
         prefix, suffix = self.prefix(), self.suffix()
         start = len(prefix) if prefix and text.startswith(prefix) else 0
         end = len(text) - len(suffix) if suffix and text.endswith(suffix) else len(text)
-        if start > end:
-            return text
+        if start > end or point in text[start:end]:
+            return text  # "1.234,5": the dot is the group separator there
         return text[:start] + text[start:end].replace(".", point) + text[end:]
 
     def validate(self, text: str, pos: int) -> object:

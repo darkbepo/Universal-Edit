@@ -1,5 +1,7 @@
 """Right-click "Convert" and "Open with" registration, against a fake HKCU."""
 
+import sys
+
 import pytest
 
 from umc.tools import shell_integration as shell
@@ -455,3 +457,39 @@ def test_the_running_copy_raises_its_window_with_the_token(qtbot, monkeypatch):
     w.calls.clear()
     c._bring_forward(w)  # a later raise (no new start) has no token to use
     assert {token for _, token in w.calls} == {None}
+
+
+def test_a_window_shown_a_moment_later_still_gets_the_token(qtbot, monkeypatch):
+    from umc.gui import launcher
+
+    monkeypatch.delenv("XDG_ACTIVATION_TOKEN", raising=False)
+    c = launcher.AppController(listen=False)
+    monkeypatch.setattr(c, "view", lambda _path: None)  # e.g. right-clicked files wait 3 s
+    c._on_message({"view": "/x.png", "activation": {"XDG_ACTIVATION_TOKEN": "tok"}})
+    w = _FakeWindow()
+    c._bring_forward(w)
+    assert {token for _, token in w.calls} == {"tok"}
+    w.calls.clear()
+    c._on_message({"view": "/y.png", "activation": {"XDG_ACTIVATION_TOKEN": "t2"}})
+    monkeypatch.setattr(launcher.time, "monotonic", lambda: 1e12)  # long after
+    c._bring_forward(w)
+    assert {token for _, token in w.calls} == {None}
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="socket files")
+def test_a_start_still_reaches_a_copy_from_before_the_runtime_folder(monkeypatch, tmp_path):
+    from PySide6.QtCore import QDir
+
+    from umc.gui import single_instance as si
+
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+    old = QDir.tempPath().rstrip("/") + "/UniversalEdit-me"  # where 1.2.3 listened
+    tried = []
+
+    def exchange(address, data, timeout):
+        tried.append(address)
+        return address == old, si.ACK  # only the old copy answers
+
+    monkeypatch.setattr(si, "_exchange", exchange)
+    assert si._offer({"kind": "view"}, "UniversalEdit-me", 0.1) == "ok"
+    assert tried == [f"{tmp_path}/UniversalEdit-me", old]

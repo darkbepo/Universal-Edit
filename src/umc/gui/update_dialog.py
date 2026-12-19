@@ -39,6 +39,7 @@ DAY = 24 * 3600
 # After a Linux update the running copy's files have been replaced: it restarts by itself
 # after showing this long that it does.
 RESTART_DELAY_MS = 1500
+QUIT_REFUSED_MS = 2000  # no quit after this long = a window refused to close
 
 
 class _Job(QObject):
@@ -123,6 +124,7 @@ class UpdateDialog(QDialog):
         self.job: _Job | None = None
         self._abandoned = False  # closed (Esc / ×) while a job ran: its result is ignored
         self._restarting = False
+        self._quit_hooked = False
         self.title = QLabel(objectName="CardTitle")
         self.lines = QLabel(objectName="Muted")
         self.lines.setWordWrap(True)
@@ -248,8 +250,24 @@ class UpdateDialog(QDialog):
         if self._restarting:  # the timer and the button
             return
         self._restarting = True
-        updater.restart_app()
+        app = QApplication.instance()
+        if not self._quit_hooked:
+            # The new copy starts only once this one really quits: a window can refuse to close
+            # ("Save changes?" → Cancel), and two copies would fight over the single-instance lock.
+            app.aboutToQuit.connect(self._start_new_copy)
+            self._quit_hooked = True
         QApplication.quit()
+        QTimer.singleShot(QUIT_REFUSED_MS, self._quit_refused)
+
+    def _start_new_copy(self) -> None:
+        if self._restarting:
+            updater.restart_app()
+
+    def _quit_refused(self) -> None:
+        # Still running: a window said no. Wait for the user to press Restart now.
+        self._restarting = False
+        self.status.setText("Save or close your other windows, then press Restart now.")
+        self.restart_button.setVisible(True)
 
     def _buttons(self, busy: bool = False, restart: bool = False) -> None:
         ready = not busy and self.report is not None and self.report.anything
