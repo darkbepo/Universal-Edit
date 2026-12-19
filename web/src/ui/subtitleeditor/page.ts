@@ -67,7 +67,8 @@ const escapeHtml = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;")
 export function captionHtml(texts: string[], fmt: string): string {
   return texts
     .map((t) => {
-      let safe = escapeHtml(convertMarkup(t, fmt, "srt"));
+      // another HTML-style format, so only i / b / u / s stay ({\an8} blocks go too)
+      let safe = escapeHtml(convertMarkup(t, fmt, fmt === "vtt" ? "srt" : "vtt"));
       for (const tag of ["i", "b", "u", "s"]) safe = safe.replaceAll(`&lt;${tag}&gt;`, `<${tag}>`).replaceAll(`&lt;/${tag}&gt;`, `</${tag}>`);
       return safe.replaceAll("\n", "<br>");
     })

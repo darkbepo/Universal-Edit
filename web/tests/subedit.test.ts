@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import cases from "../../tests/fixtures/subedit_cases.json";
 import { check } from "../src/subedit/checks";
 import * as edits from "../src/subedit/edits";
-import { clock, convertMarkup, lostParts, parse, saveFormats, SubtitleError, write, type Cue } from "../src/subedit/formats";
+import { clock, convertMarkup, vttLine, lostParts, parse, saveFormats, SubtitleError, write, type Cue } from "../src/subedit/formats";
 import { History } from "../src/subedit/history";
 import { CHARSETS, MAX_OPEN_BYTES, newDocument, openBytes, toBytes } from "../src/subedit/io";
 
@@ -71,6 +71,7 @@ describe("edit cases", () => {
 it("base problems, markup and clock", () => {
   expect(check(base(), "srt")).toEqual(cases.base_problems);
   for (const m of cases.markup) expect(convertMarkup(m.text, m.src, m.dst)).toBe(m.out);
+  for (const [text, fmt, line] of cases.vtt_lines) expect(vttLine(text, fmt)).toBe(line);
   for (const [ms, text] of cases.clock) expect(clock(ms as number)).toBe(text);
 });
 

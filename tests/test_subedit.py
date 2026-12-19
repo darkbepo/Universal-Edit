@@ -116,6 +116,8 @@ def test_base_problems_and_markup_and_clock() -> None:
     assert [asdict(p) for p in checks.check(base, "srt")] == CASES["base_problems"]
     for m in CASES["markup"]:
         assert formats.convert_markup(m["text"], m["src"], m["dst"]) == m["out"]
+    for text, fmt, line in CASES["vtt_lines"]:
+        assert formats.vtt_line(text, fmt) == line
     for ms, text in CASES["clock"]:
         assert formats.clock(ms) == text
 

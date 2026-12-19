@@ -216,7 +216,15 @@ MARKUP = [
     ("<i>a</i> <b>b", "smi", "lrc"),
     ("<i>a</i> < 3", "srt", "srt"),
     ("plain <tag>", "lrc", "srt"),
+    ("{\\an8}top <i>a</i> {x}", "srt", "ass"),
+    ("{\\an8}top <i>a</i>", "srt", "vtt"),
+    ("{\\an8}top", "srt", "lrc"),
+    ("{\\an8\\i1}a{\\i0}", "ass", "srt"),
+    ("{\\an8\\i1}a{\\i0}", "ass", "vtt"),
+    ("{\\pos(1,2)}a", "srt", "srt"),
 ]
+VTT_LINES = [("{\\an8}a", "srt"), ("{\\an5}a", "srt"), ("{\\an2}a", "srt"),
+             ("{\\b1\\an9}a", "ass"), ("{\\an8}a", "lrc"), ("a", "srt")]  # fmt: skip
 
 
 def main() -> None:
@@ -230,6 +238,7 @@ def main() -> None:
             {"text": t, "src": s, "dst": d, "out": formats.convert_markup(t, s, d)}
             for t, s, d in MARKUP
         ],
+        "vtt_lines": [[t, f, formats.vtt_line(t, f)] for t, f in VTT_LINES],
         "clock": [[ms, formats.clock(ms)] for ms in (0, 999, 61_005, 3_723_004, 360_000_000)],
     }
     OUT.write_text(json.dumps(data, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")

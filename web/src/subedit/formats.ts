@@ -90,36 +90,70 @@ const ASS_BASIC = /\\([ibus])([01])(?![0-9])/g;
 const HTML_TAG = /<(\/?)([a-zA-Z]+)(?:[\s.][^>]*)?>|<[0-9:.]+>/g;
 const BASIC = new Set(["i", "b", "u", "s"]);
 
-function assToHtml(text: string): string {
+// an override block written into SRT text ({\an8}, {\pos(10,20)}): most players obey it there
+const OVERRIDE = /\{\\[^}]*\}/g;
+const POSITION = /\\(?:an[1-9](?![0-9])|pos\([^)]*\))/g;
+const ALIGN = /\\an([1-9])(?![0-9])/;
+
+/** ASS → HTML-style markup; keepPosition: \anN / \pos(…) stay as an override block (SRT). */
+function assToHtml(text: string, keepPosition = false): string {
   return text
-    .replace(ASS_BLOCK, (_, body: string) =>
-      [...body.matchAll(ASS_BASIC)].map(([, tag, on]) => `<${on === "1" ? "" : "/"}${tag}>`).join(""),
-    )
+    .replace(ASS_BLOCK, (_, body: string) => {
+      const tags = [...body.matchAll(ASS_BASIC)].map(([, tag, on]) => `<${on === "1" ? "" : "/"}${tag}>`).join("");
+      const where = keepPosition ? (body.match(POSITION) ?? []) : [];
+      return (where.length ? `{${where.join("")}}` : "") + tags;
+    })
     .replaceAll("\\h", " ");
 }
 
-function htmlBasic(text: string): string {
+/** Only <i> <b> <u> <s> (and their ends) kept, and override blocks when keepOverrides. */
+function htmlBasic(text: string, keepOverrides = false): string {
+  if (!keepOverrides) text = text.replace(OVERRIDE, "");
   return text.replace(HTML_TAG, (_, slash: string | undefined, name: string | undefined) => {
     const n = (name ?? "").toLowerCase();
     return BASIC.has(n) ? `<${slash ?? ""}${n}>` : "";
   });
 }
 
+/** HTML-style markup → ASS; override blocks typed into the text stay as they are. */
 function htmlToAss(text: string): string {
-  return text
-    .replaceAll("{", "(")
-    .replaceAll("}", ")")
-    .replace(HTML_TAG, (_, slash: string | undefined, name: string | undefined) => {
-      const n = (name ?? "").toLowerCase();
-      return BASIC.has(n) ? `{\\${n}${slash ? "0" : "1"}}` : "";
-    });
+  const rest = (part: string) =>
+    part
+      .replaceAll("{", "(")
+      .replaceAll("}", ")")
+      .replace(HTML_TAG, (_, slash: string | undefined, name: string | undefined) => {
+        const n = (name ?? "").toLowerCase();
+        return BASIC.has(n) ? `{\\${n}${slash ? "0" : "1"}}` : "";
+      });
+  let out = "", at = 0;
+  for (const m of text.matchAll(OVERRIDE)) {
+    out += rest(text.slice(at, m.index)) + m[0];
+    at = m.index! + m[0].length;
+  }
+  return out + rest(text.slice(at));
+}
+
+/** The WebVTT cue setting for a cue raised by \an4…9 (top: "line:0", middle: "line:50%"),
+ * "" otherwise. */
+export function vttLine(text: string, fmt: string): string {
+  const kind = markupKind(fmt);
+  const blocks = kind === "ass" ? ASS_BLOCK : kind === "html" ? OVERRIDE : null;
+  if (blocks === null) return "";
+  for (const m of text.matchAll(blocks)) {
+    const a = ALIGN.exec(m[0]);
+    if (a) {
+      const n = Number(a[1]);
+      return n >= 7 ? "line:0" : n >= 4 ? "line:50%" : "";
+    }
+  }
+  return "";
 }
 
 /** The words a viewer reads (markup removed). */
 export function plainText(text: string, fmt: string): string {
   const kind = markupKind(fmt);
   if (kind === "ass") return text.replace(ASS_BLOCK, "").replaceAll("\\h", " ");
-  if (kind === "html") return text.replace(HTML_TAG, "");
+  if (kind === "html") return text.replace(OVERRIDE, "").replace(HTML_TAG, "");
   return text;
 }
 
@@ -127,9 +161,9 @@ export function convertMarkup(text: string, src: string, dst: string): string {
   const a = markupKind(src), b = markupKind(dst);
   if (src === dst || (a === "ass" && b === "ass")) return text;
   if (b === "plain") return plainText(text, src);
-  if (a === "ass") return b === "html" ? assToHtml(text) : text;
+  if (a === "ass") return b === "html" ? assToHtml(text, dst === "srt") : text;
   if (b === "ass") return htmlToAss(text);
-  return htmlBasic(text);
+  return htmlBasic(text, dst === "srt"); // html → html of another format, or plain → html (no tags)
 }
 
 // ---------------------------------------------------------------------------------- parsing
@@ -388,7 +422,7 @@ function writeVtt(doc: SubDoc): string {
   for (const c of shown(doc)) {
     const text = noBlankLines(convertMarkup(c.text, doc.format, "vtt")).replaceAll("-->", "->");
     const ident = doc.format === "vtt" ? extraGet(c, "id") : "";
-    const settings = doc.format === "vtt" ? extraGet(c, "settings") : "";
+    const settings = doc.format === "vtt" ? extraGet(c, "settings") : vttLine(c.text, doc.format);
     const line = `${hms(c.start, ".")} --> ${hms(c.end, ".")}` + (settings ? ` ${settings}` : "");
     out.push((ident ? `${ident}\n` : "") + `${line}\n${text}\n`);
     if (doc.format === "vtt" && extraGet(c, "after")) out.push(extraGet(c, "after") + "\n");

@@ -36,7 +36,8 @@ def caption_html(texts: list[str], fmt: str) -> str:
     """The shown subtitles as safe HTML: only italic / bold / underline / strike kept."""
     parts = []
     for text in texts:
-        safe = html.escape(convert_markup(text, fmt, "srt"))
+        # another HTML-style format, so only i / b / u / s stay ({\an8} blocks go too)
+        safe = html.escape(convert_markup(text, fmt, "srt" if fmt == "vtt" else "vtt"))
         for t in _TAGS:
             safe = safe.replace(f"&lt;{t}&gt;", f"<{t}>").replace(f"&lt;/{t}&gt;", f"</{t}>")
         parts.append(safe.replace("\n", "<br>"))

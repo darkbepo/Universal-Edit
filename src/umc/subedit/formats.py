@@ -105,33 +105,70 @@ _HTML_TAG = re.compile(r"<(/?)([a-zA-Z]+)(?:[\s.][^>]*)?>|<[0-9:.]+>")
 _BASIC = ("i", "b", "u", "s")
 
 
-def _ass_to_html(text: str) -> str:
+# an override block written into SRT text ({\an8}, {\pos(10,20)}): most players obey it there
+_OVERRIDE = re.compile(r"\{\\[^}]*\}")
+_POSITION = re.compile(r"\\(?:an[1-9](?![0-9])|pos\([^)]*\))")
+_ALIGN = re.compile(r"\\an([1-9])(?![0-9])")
+
+
+def _ass_to_html(text: str, keep_position: bool = False) -> str:
+    """ASS → HTML-style markup; ``keep_position``: \\anN / \\pos(…) stay as an override block
+    (SRT)."""
+
     def block(m: re.Match[str]) -> str:
-        return "".join(
+        tags = "".join(
             f"<{'' if on == '1' else '/'}{tag}>" for tag, on in _ASS_BASIC.findall(m.group(1))
         )
+        where = _POSITION.findall(m.group(1)) if keep_position else []
+        return ("{" + "".join(where) + "}" if where else "") + tags
 
     return _ASS_BLOCK.sub(block, text).replace("\\h", " ")
 
 
-def _html_basic(text: str) -> str:
-    """Only <i> <b> <u> <s> (and their ends) kept."""
+def _html_basic(text: str, keep_overrides: bool = False) -> str:
+    """Only <i> <b> <u> <s> (and their ends) kept, and override blocks when ``keep_overrides``."""
 
     def tag(m: re.Match[str]) -> str:
         name = (m.group(2) or "").lower()
         return f"<{m.group(1)}{name}>" if name in _BASIC else ""
 
+    if not keep_overrides:
+        text = _OVERRIDE.sub("", text)
     return _HTML_TAG.sub(tag, text)
 
 
 def _html_to_ass(text: str) -> str:
+    """HTML-style markup → ASS; override blocks typed into the text stay as they are."""
+
     def tag(m: re.Match[str]) -> str:
         name = (m.group(2) or "").lower()
         if name not in _BASIC:
             return ""
         return "{\\" + name + ("0" if m.group(1) else "1") + "}"
 
-    return _HTML_TAG.sub(tag, text.replace("{", "(").replace("}", ")"))
+    def rest(part: str) -> str:
+        return _HTML_TAG.sub(tag, part.replace("{", "(").replace("}", ")"))
+
+    out, at = [], 0
+    for m in _OVERRIDE.finditer(text):
+        out.append(rest(text[at : m.start()]) + m.group(0))
+        at = m.end()
+    return "".join(out) + rest(text[at:])
+
+
+def vtt_line(text: str, fmt: str) -> str:
+    """The WebVTT cue setting for a cue raised by \\an4…9 (top: "line:0", middle:
+    "line:50%"), "" otherwise."""
+    kind = markup_kind(fmt)
+    blocks = _ASS_BLOCK if kind == "ass" else _OVERRIDE if kind == "html" else None
+    if blocks is None:
+        return ""
+    for m in blocks.finditer(text):
+        a = _ALIGN.search(m.group(0))
+        if a:
+            n = int(a.group(1))
+            return "line:0" if n >= 7 else "line:50%" if n >= 4 else ""
+    return ""
 
 
 def plain_text(text: str, fmt: str) -> str:
@@ -140,7 +177,7 @@ def plain_text(text: str, fmt: str) -> str:
     if kind == "ass":
         return _ASS_BLOCK.sub("", text).replace("\\h", " ")
     if kind == "html":
-        return _HTML_TAG.sub("", text)
+        return _HTML_TAG.sub("", _OVERRIDE.sub("", text))
     return text
 
 
@@ -151,10 +188,11 @@ def convert_markup(text: str, src: str, dst: str) -> str:
     if b == "plain":
         return plain_text(text, src)
     if a == "ass":
-        return _ass_to_html(text) if b == "html" else text
+        return _ass_to_html(text, keep_position=dst == "srt") if b == "html" else text
     if b == "ass":
         return _html_to_ass(text)
-    return _html_basic(text)  # html → html of another format, or plain → html (no tags)
+    # html → html of another format, or plain → html (no tags)
+    return _html_basic(text, keep_overrides=dst == "srt")
 
 
 # ---------------------------------------------------------------------------------- parsing
@@ -397,7 +435,7 @@ def _write_vtt(doc: SubDoc) -> str:
     for c in _shown(doc):
         text = _no_blank_lines(convert_markup(c.text, doc.format, "vtt")).replace("-->", "->")
         ident = c.get("id") if doc.format == "vtt" else ""
-        settings = c.get("settings") if doc.format == "vtt" else ""
+        settings = c.get("settings") if doc.format == "vtt" else vtt_line(c.text, doc.format)
         line = f"{_hms(c.start, '.')} --> {_hms(c.end, '.')}" + (f" {settings}" if settings else "")
         out.append((f"{ident}\n" if ident else "") + f"{line}\n{text}\n")
         if doc.format == "vtt" and c.get("after"):

@@ -352,7 +352,7 @@
     ]
    },
    "write": {
-    "srt": "1\n00:00:01,000 --> 00:00:03,200\n<i>Hi</i>, you\nthere, ok\n\n2\n00:00:04,050 --> 00:00:05,000\nComma, in, text\n",
+    "srt": "1\n00:00:01,000 --> 00:00:03,200\n<i>Hi</i>, you\nthere, {\\pos(10,20)}ok\n\n2\n00:00:04,050 --> 00:00:05,000\nComma, in, text\n",
     "vtt": "WEBVTT\n\n00:00:01.000 --> 00:00:03.200\n<i>Hi</i>, you\nthere, ok\n\n00:00:04.050 --> 00:00:05.000\nComma, in, text\n",
     "ass": "[Script Info]\n; made by hand\nScriptType: v4.00+\nPlayResY: 720\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\nStyle: Top,Arial,40,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,0,8,10,10,10,1\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\nDialogue: 0,0:00:01.00,0:00:03.20,Top,Ann,0,0,0,,{\\i1}Hi{\\i0}, you\\Nthere, {\\pos(10,20)}ok\nComment: 0,0:00:02.00,0:00:02.50,Top,,0,0,0,,a note\nDialogue: 1,0:00:04.05,0:00:05.00,Top,,0,0,0,,Comma, in, text\n\n[Fonts]\nfontname: x.ttf\n",
     "ssa": {
@@ -2070,7 +2070,7 @@
    "text": "{\\i1}a{\\i0} {\\b1\\fs20}b{\\b0}\\hc {\\pos(1,2)}d",
    "src": "ass",
    "dst": "srt",
-   "out": "<i>a</i> <b>b</b> c d"
+   "out": "<i>a</i> <b>b</b> c {\\pos(1,2)}d"
   },
   {
    "text": "{\\i1}a{\\i0}",
@@ -2113,7 +2113,75 @@
    "src": "lrc",
    "dst": "srt",
    "out": "plain "
+  },
+  {
+   "text": "{\\an8}top <i>a</i> {x}",
+   "src": "srt",
+   "dst": "ass",
+   "out": "{\\an8}top {\\i1}a{\\i0} (x)"
+  },
+  {
+   "text": "{\\an8}top <i>a</i>",
+   "src": "srt",
+   "dst": "vtt",
+   "out": "top <i>a</i>"
+  },
+  {
+   "text": "{\\an8}top",
+   "src": "srt",
+   "dst": "lrc",
+   "out": "top"
+  },
+  {
+   "text": "{\\an8\\i1}a{\\i0}",
+   "src": "ass",
+   "dst": "srt",
+   "out": "{\\an8}<i>a</i>"
+  },
+  {
+   "text": "{\\an8\\i1}a{\\i0}",
+   "src": "ass",
+   "dst": "vtt",
+   "out": "<i>a</i>"
+  },
+  {
+   "text": "{\\pos(1,2)}a",
+   "src": "srt",
+   "dst": "srt",
+   "out": "{\\pos(1,2)}a"
   }
+ ],
+ "vtt_lines": [
+  [
+   "{\\an8}a",
+   "srt",
+   "line:0"
+  ],
+  [
+   "{\\an5}a",
+   "srt",
+   "line:50%"
+  ],
+  [
+   "{\\an2}a",
+   "srt",
+   ""
+  ],
+  [
+   "{\\b1\\an9}a",
+   "ass",
+   "line:0"
+  ],
+  [
+   "{\\an8}a",
+   "lrc",
+   ""
+  ],
+  [
+   "a",
+   "srt",
+   ""
+  ]
  ],
  "clock": [
   [
