@@ -145,5 +145,12 @@ def test_name_is_centred_in_the_top_bar(qtbot):
         w.show()
         qtbot.wait(10)
         bar = w.brand.parentWidget()
-        assert abs(w.brand.geometry().center().x() - bar.width() / 2) <= 1
+        grid = w._top_grid
+        m = grid.contentsMargins()
+        room = bar.width() - m.left() - m.right() - 2 * grid.horizontalSpacing()
+        fits = 2 * w.mode_bar.sizeHint().width() + w.brand.sizeHint().width() <= room
+        if fits or width == 1280:
+            assert abs(w.brand.geometry().center().x() - bar.width() / 2) <= 1
+        # too narrow to centre it (wider fonts, e.g. Windows): the switch stays whole instead
         assert w.mode_bar.geometry().right() > w.brand.geometry().right()
+        assert w.mode_bar.geometry().right() <= bar.width()

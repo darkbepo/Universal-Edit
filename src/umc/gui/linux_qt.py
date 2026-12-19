@@ -41,7 +41,9 @@ def missing_plugins(plugins_dir: Path) -> list[str]:
 def portal_installed(env: dict[str, str]) -> bool:
     """xdg-desktop-portal can be started on the session bus (its D-Bus service file)."""
     home = env.get("XDG_DATA_HOME") or str(Path(env.get("HOME", "~")).expanduser() / ".local/share")
-    dirs = [home, *(env.get("XDG_DATA_DIRS") or "/usr/local/share:/usr/share").split(":")]
+    # os.pathsep is ":" on Linux (the XDG rule); on Windows the tests' C:\ paths stay whole
+    data_dirs = env.get("XDG_DATA_DIRS") or os.pathsep.join(("/usr/local/share", "/usr/share"))
+    dirs = [home, *data_dirs.split(os.pathsep)]
     return any(d and (Path(d) / PORTAL_SERVICE).is_file() for d in dirs)
 
 
