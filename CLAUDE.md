@@ -497,6 +497,8 @@ Key rules:
 - External tools (ffmpeg, soffice, pandoc) are located through `tools/` helpers that check the
   bundled path first, then `PATH`, and raise a clear, user-facing error if missing.
 - Never overwrite an existing output file silently — auto-suffix (`name (1).ext`) or ask.
+  A failed / cancelled run removes its half-written output (file or folder), like
+  `document_images._render`.
 - Saving through `tempfile.mkstemp` + `os.replace` makes the file private (0600): call
   `core/filemode.match_mode(tmp, target)` first (keeps the old file's mode, or the usual one).
 - Keep references to the worker and its QThread until `QThread.finished` (not the worker's
@@ -624,6 +626,9 @@ Logs: `%LOCALAPPDATA%\UniversalEdit\umc.log` (Windows),
    4. ✅ Compress to a target size — `converters/sizing.py` / `sizing.ts`: video two-pass for
       libx264/libvpx(-vp9) (else ABR + maxrate), audio bitrate from duration, images binary-search
       quality then downscale, PDF compress walks a stronger-settings ladder (best effort).
+      Copied audio counts at its probed bitrate (`MediaInfo.audio_kbps` / `audioKbpsOf`); lossless
+      audio (FLAC / PCM) with a target size is refused. A speed change re-encodes "Copy" audio
+      (atempo). Trim times go through `parse_time` / `parseTime`, which refuse negative times.
    5. ✅ Data formats: JSON ↔ CSV ↔ TSV ↔ XML ↔ YAML ↔ XLSX — desktop `converters/data.py`
       (openpyxl, PyYAML, ElementTree); web `converters/data.ts` (yaml, fast-xml-parser, and a
       hand-written XLSX reader/writer on fflate — SheetJS is only on its own CDN, npm copy is stale).
@@ -657,6 +662,9 @@ Logs: `%LOCALAPPDATA%\UniversalEdit\umc.log` (Windows),
       `subtrack:mkv|mp4` (language from `name.da.srt` → ISO 639-2/B `dan`). Font: desktop
       `scripts/fetch_font.py` (npm tarball, SHA-256 pinned) → `packaging/fonts`; web imports
       `dejavu-fonts-ttf` with `?url` and writes it to /fonts in FFmpeg's file system.
+      Time shift = `shift_text` / `shiftText` (subedit model: cues ending ≤ 0 dropped, starts
+      clamped to 0), never `-itsoffset` (re-bases a negative shift to 0, writes negative ASS / LRC
+      times); extracted tracks are shifted after FFmpeg.
    10. ✅ Fonts: TTF/OTF ↔ WOFF ↔ WOFF2 + subsetting (Latin / Latin-ext / Cyrillic / Greek ranges —
       the same strings in both apps, checked by `web/tests/fonts.test.ts` — or typed characters).
       Desktop `converters/fonts.py` (fontTools; TTF ↔ OTF via cu2qu / T2CharStringPen, variable
