@@ -42,12 +42,13 @@ from umc.codeedit.textfile import Encoding, Newline, TextFile, decode, encode
 from umc.codeedit.tidy import TIDY, TidyError, tidy
 from umc.core.filemode import match_mode
 from umc.gui import theme
-from umc.gui.codeeditor.code_view import CodeView, raw_text
+from umc.gui.codeeditor.code_view import CodeView
 from umc.gui.codeeditor.find_bar import FindBar
 from umc.gui.codeeditor.highlight import ChunkedHighlighter
 from umc.gui.codeeditor.preview import MarkdownPane, html_preview_file, open_in_browser
 from umc.gui.codeeditor.shortcuts import SHORTCUTS
 from umc.gui.codeeditor.tab import CodeTab
+from umc.gui.plain_text import raw_text
 
 log = logging.getLogger(__name__)
 

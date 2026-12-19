@@ -459,6 +459,19 @@ def test_text_is_edited_and_saved_byte_exact(qtbot, viewer, tmp_path):
     assert viewer.save_button.isHidden() and viewer.name_label.text() == "settings.ini"
 
 
+def test_text_save_keeps_no_break_spaces_and_line_separators(qtbot, viewer, tmp_path):
+    note = tmp_path / "note.txt"
+    note.write_bytes("a\u00a0b\u2028c\nd\n".encode())
+    viewer.open_path(note)
+    _text_ready(qtbot, viewer)
+    cursor = viewer.text.textCursor()
+    cursor.movePosition(cursor.MoveOperation.End)
+    viewer.text.setTextCursor(cursor)
+    viewer.text.insertPlainText("e")
+    assert viewer.save_text()
+    assert note.read_bytes() == "a\u00a0b\u2028c\nd\ne".encode()
+
+
 def test_undo_changes_and_the_leave_question(qtbot, viewer, folder):
     notes = folder / "notes.txt"
     before = notes.read_bytes()

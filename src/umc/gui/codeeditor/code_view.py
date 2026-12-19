@@ -25,12 +25,6 @@ MIN_POINT_SIZE, MAX_POINT_SIZE = 6, 40
 BRACKET_WINDOW = 20_000
 
 
-def raw_text(document) -> str:
-    """The text exactly as typed. ``toPlainText()`` turns no-break spaces into spaces and line
-    separators into newlines, which would change files on saving."""
-    return document.toRawText().replace(" ", "\n")
-
-
 def _monospace_family() -> str:
     """A good monospace font this computer has (Windows' Consolas / Cascadia Mono first)."""
     have = set(QFontDatabase.families())

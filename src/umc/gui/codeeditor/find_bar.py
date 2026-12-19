@@ -18,7 +18,8 @@ from PySide6.QtWidgets import (
 )
 
 from umc.codeedit import search
-from umc.gui.codeeditor.code_view import CodeView, raw_text
+from umc.gui.codeeditor.code_view import CodeView
+from umc.gui.plain_text import raw_text
 
 _ASTRAL = re.compile(r"[\U00010000-\U0010FFFF]")
 

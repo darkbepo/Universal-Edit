@@ -37,6 +37,7 @@ from PySide6.QtWidgets import (
 
 from umc.core.detect import DetectedFile, detect
 from umc.gui import branding, icons, theme
+from umc.gui.plain_text import raw_text
 from umc.gui.viewer.archive_view import ArchiveView
 from umc.gui.viewer.media import MediaView, MiniPlayer, Playback, clock
 from umc.gui.viewer.tasks import TaskRunner
@@ -931,7 +932,7 @@ class ViewerWindow(QMainWindow):
         ):
             return False
         try:
-            self.text_file = textedit.save(opened, self.text.toPlainText())
+            self.text_file = textedit.save(opened, raw_text(self.text.document()))
         except textedit.SaveProblem as exc:
             self.ask(str(exc), ("OK",))
             return False
