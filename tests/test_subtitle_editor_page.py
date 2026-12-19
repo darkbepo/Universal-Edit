@@ -322,3 +322,23 @@ def test_reopen_works_for_sami_files(qtbot, page, tmp_path):
     page.reopen("windows-1251")
     qtbot.waitUntil(lambda: not page.busy, timeout=10000)
     assert page.doc.cues[0].text == "Привет"
+
+
+def test_save_asks_when_the_file_changed_on_disk(qtbot, page, tmp_path):
+    import os
+
+    f = _srt(tmp_path)
+    _open(qtbot, page, f)
+    page.text_box.setFocus()
+    qtbot.keyClicks(page.text_box, "!")
+    other = SRT.replace("Third", "3rd")
+    f.write_bytes(other.encode())  # another program
+    os.utime(f, ns=(f.stat().st_atime_ns, f.stat().st_mtime_ns + 5_000_000_000))
+    page.answers = ["no"]
+    assert not _save(qtbot, page) and "changed by another program" in page.questions[-1]
+    assert f.read_bytes() == other.encode()
+    page.answers = ["yes"]
+    assert _save(qtbot, page) and b"!" in f.read_bytes()
+    qtbot.keyClicks(page.text_box, "?")
+    n = len(page.questions)
+    assert _save(qtbot, page) and len(page.questions) == n  # our own save: no question

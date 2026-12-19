@@ -44,3 +44,21 @@ def match_mode(tmp: str | os.PathLike, target: str | os.PathLike) -> None:
         mode = 0o666 & ~current_umask(Path(tmp).parent)
     with contextlib.suppress(OSError):
         os.chmod(tmp, mode)
+
+
+Stamp = tuple[int, int]  # (modification time in ns, size)
+
+
+def disk_stamp(path: str | os.PathLike) -> Stamp | None:
+    """What an editor remembers about its file when it opens / saves it (None: can't tell)."""
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    return st.st_mtime_ns, st.st_size
+
+
+def changed_on_disk(path: str | os.PathLike, stamp: Stamp | None) -> bool:
+    """Whether another program changed the file since ``stamp`` was taken (a file that is
+    gone, or a stamp that couldn't be taken, doesn't count)."""
+    return stamp is not None and disk_stamp(path) not in (None, stamp)

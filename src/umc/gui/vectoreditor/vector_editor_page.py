@@ -40,7 +40,7 @@ from PySide6.QtWidgets import (
 )
 
 from umc.core.errors import ConversionCancelled, ConversionError
-from umc.core.filemode import match_mode
+from umc.core.filemode import Stamp, changed_on_disk, disk_stamp, match_mode
 from umc.gui import icons, theme
 from umc.gui.touch import Foldable
 from umc.gui.vectoreditor.canvas import VectorCanvas
@@ -83,18 +83,19 @@ class UserError(Exception):
     """A problem to show as it is."""
 
 
-def _read(path: Path) -> tuple[Path, io.Opened]:
+def _read(path: Path) -> tuple[Path, io.Opened, Stamp | None]:
     try:
+        stamp = disk_stamp(path)
         data = path.read_bytes()
     except OSError as exc:
         raise UserError(f"“{path.name}” couldn't be opened: {exc.strerror or exc}") from exc
     try:
-        return path, io.open_bytes(data)
+        return path, io.open_bytes(data), stamp
     except VectorError as exc:
         raise UserError(f"“{path.name}”: {exc}") from exc
 
 
-def _write(path: Path, data: bytes) -> tuple[Path, io.Opened]:
+def _write(path: Path, data: bytes) -> tuple[Path, io.Opened, Stamp | None]:
     """Temp file in the same folder + os.replace, so a failed save never leaves half a file."""
     fd, tmp = tempfile.mkstemp(prefix=".umc-tmp-", dir=path.parent)
     try:
@@ -106,7 +107,7 @@ def _write(path: Path, data: bytes) -> tuple[Path, io.Opened]:
         with contextlib.suppress(OSError):
             os.unlink(tmp)
         raise UserError(f"“{path.name}” couldn't be saved: {exc.strerror or exc}") from exc
-    return path, io.open_bytes(data)
+    return path, io.open_bytes(data), disk_stamp(path)
 
 
 def _export(doc: VectorDoc, path: Path, fmt: str) -> Path:
@@ -207,6 +208,7 @@ class VectorEditorPage(QWidget):
         self.opened: io.Opened = io.new_document(800, 600)
         self.history = History(self.opened.doc)
         self.path: Path | None = None  # where Save writes (None: ask first)
+        self.disk_stamp: Stamp | None = None  # (mtime, size) of the file at open / last save
         self.source: Path | None = None
         self._jobs: dict[int, tuple[QThread, _Worker]] = {}
         self._next_job = 0
@@ -542,10 +544,11 @@ class VectorEditorPage(QWidget):
     @Slot(object, object)
     def _job_done(self, job: dict, result: object) -> None:
         if job["kind"] == "open":
-            path, opened = result
+            path, opened, self.disk_stamp = result
             self._load(path, opened)
         elif job["kind"] == "save":
-            self._saved(job["doc"], *result)
+            path, opened, self.disk_stamp = result
+            self._saved(job["doc"], path, opened)
         else:
             self.show_message(f"Exported to {result.name}.")
 
@@ -935,6 +938,15 @@ class VectorEditorPage(QWidget):
             return False
         if self.path is None:
             return self.save_as()
+        if changed_on_disk(self.path, self.disk_stamp):
+            answer = self.ask(
+                "Changed on disk",
+                f"“{self.path.name}” was changed by another program since you opened it. "
+                "Overwrite it with your version?",
+                ("no", "yes"),
+            )
+            if answer != "yes":
+                return False
         return self._start_save(self.path)
 
     def save_as(self) -> bool:

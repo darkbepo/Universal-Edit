@@ -39,7 +39,7 @@ from PySide6.QtWidgets import (
 
 from umc.codeedit import search
 from umc.core.errors import ConversionError
-from umc.core.filemode import match_mode
+from umc.core.filemode import Stamp, changed_on_disk, disk_stamp, match_mode
 from umc.dataedit import csvtext, export, io, table
 from umc.dataedit.cells import display, edit_text
 from umc.dataedit.history import History
@@ -60,18 +60,19 @@ class UserError(Exception):
     """A problem to show as it is."""
 
 
-def _read(path: Path) -> tuple[Path, io.Opened]:
+def _read(path: Path) -> tuple[Path, io.Opened, Stamp | None]:
     try:
+        stamp = disk_stamp(path)
         data = path.read_bytes()
     except OSError as exc:
         raise UserError(f"“{path.name}” couldn't be opened: {exc.strerror or exc}") from exc
     try:
-        return path, io.open_bytes(data, path.suffix)
+        return path, io.open_bytes(data, path.suffix), stamp
     except io.DataError as exc:
         raise UserError(f"“{path.name}”: {exc}") from exc
 
 
-def _write(path: Path, data: bytes) -> tuple[Path, io.Opened]:
+def _write(path: Path, data: bytes) -> tuple[Path, io.Opened, Stamp | None]:
     """Temp file in the same folder + os.replace, so a failed save never leaves half a file."""
     fd, tmp = tempfile.mkstemp(prefix=".umc-tmp-", dir=path.parent)
     try:
@@ -83,8 +84,9 @@ def _write(path: Path, data: bytes) -> tuple[Path, io.Opened]:
         with contextlib.suppress(OSError):
             os.unlink(tmp)
         raise UserError(f"“{path.name}” couldn't be saved: {exc.strerror or exc}") from exc
+    stamp = disk_stamp(path)
     try:
-        return path, io.open_bytes(data, path.suffix)
+        return path, io.open_bytes(data, path.suffix), stamp
     except io.DataError as exc:  # written, but can't be read back as a table
         raise UserError(f"“{path.name}” was saved, but can't be opened again: {exc}") from exc
 
@@ -188,6 +190,7 @@ class DataEditorPage(QWidget):
         self.opened: io.Opened = io.new_document("csv")
         self.history = History(self.opened.doc)
         self.path: Path | None = None  # where Save writes (None: ask first)
+        self.disk_stamp: Stamp | None = None  # (mtime, size) of that file at open / last save
         self.source: Path | None = None  # the file opened (shown as the title)
         self.sheet_index = 0
         self._asked_lost = False  # "can't keep comments" asked once per file
@@ -509,10 +512,11 @@ class DataEditorPage(QWidget):
     @Slot(object, object)
     def _job_done(self, job: dict, result: object) -> None:
         if job["kind"] == "open":
-            path, opened = result
+            path, opened, self.disk_stamp = result
             self._load(path, opened)
         else:
-            self._saved(job["doc"], job["fmt"], *result)
+            path, opened, self.disk_stamp = result
+            self._saved(job["doc"], job["fmt"], path, opened)
 
     @Slot(object, str)
     def _job_failed(self, job: dict, message: str) -> None:
@@ -919,6 +923,15 @@ class DataEditorPage(QWidget):
             return False
         if self.path is None:
             return self.save_as()
+        if changed_on_disk(self.path, self.disk_stamp):
+            answer = self.ask(
+                "Changed on disk",
+                f"“{self.path.name}” was changed by another program since you opened it. "
+                "Overwrite it with your version?",
+                ("no", "yes"),
+            )
+            if answer != "yes":
+                return False
         return self._start_save(self.path, self.doc.format)
 
     def save_as(self) -> bool:

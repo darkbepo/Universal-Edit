@@ -327,3 +327,22 @@ def test_multi_line_text_keeps_its_lines(qtbot, window, tmp_path):
     page.ask_text = lambda *a: seen.append(a[2]) or "Only"
     assert page.edit_text((0,)) and seen == ["One\nTwo!\nThree"]
     assert len(vdoc.get(page.doc, (0,)).elements) == 1
+
+
+def test_save_asks_when_the_file_changed_on_disk(qtbot, page):
+    import os
+
+    from umc.vectoredit import doc as vdoc
+
+    f = page.source
+    text = next(i.path for i in vdoc.items(page.doc) if i.kind == "text")
+    assert page.set_text_content("x", text)
+    f.write_text(SVG.replace("Hello", "Other"), encoding="utf-8")  # another program
+    os.utime(f, ns=(f.stat().st_atime_ns, f.stat().st_mtime_ns + 5_000_000_000))
+    asked = []
+    page.ask = lambda title, *_a: asked.append(title) or "no"
+    assert not page.save() and asked == ["Changed on disk"]
+    assert "Other" in f.read_text("utf-8")
+    page.ask = lambda title, *_a: asked.append(title) or "yes"
+    save_and_wait(qtbot, page, page.save)
+    assert "Other" not in f.read_text("utf-8") and len(asked) == 2

@@ -257,3 +257,24 @@ def test_real_keys_in_the_grid_and_the_box(qtbot, window, tmp_path):
     qtbot.keyClick(page.cell_box, Qt.Key.Key_Return)
     assert page.sheet.rows[0][1] == "two\nlines" and cell(page, 0, 1) == "two ⏎ lines"
     assert not page.model.flags(page.model.index(0, 1)) & Qt.ItemFlag.ItemIsEditable
+
+
+def test_save_asks_when_the_file_changed_on_disk(qtbot, window, tmp_path):
+    import os
+
+    f = tmp_path / "t.csv"
+    f.write_text("a\n1\n", encoding="utf-8")
+    page = open_file(qtbot, window, f)
+    page.set_cell(0, 0, "2")
+    f.write_text("a\n99\n", encoding="utf-8")  # another program
+    os.utime(f, ns=(f.stat().st_atime_ns, f.stat().st_mtime_ns + 5_000_000_000))
+    asked = []
+    page.ask = lambda title, *_a: asked.append(title) or "no"
+    assert not page.save() and asked == ["Changed on disk"]
+    assert f.read_text("utf-8") == "a\n99\n"
+    page.ask = lambda title, *_a: asked.append(title) or "yes"
+    save_and_wait(qtbot, page, page.save)
+    assert f.read_text("utf-8") == "a\n2\n" and len(asked) == 2
+    page.set_cell(0, 0, "3")  # saved by us since: no question
+    save_and_wait(qtbot, page, page.save)
+    assert f.read_text("utf-8") == "a\n3\n" and len(asked) == 2

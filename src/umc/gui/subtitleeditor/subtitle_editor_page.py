@@ -40,7 +40,7 @@ from PySide6.QtWidgets import (
 from umc.codeedit import search
 from umc.converters.subtitles import CHARSETS
 from umc.core.detect import SUBTITLE_EXTS, VIDEO_EXTS
-from umc.core.filemode import match_mode
+from umc.core.filemode import Stamp, changed_on_disk, disk_stamp, match_mode
 from umc.gui import theme
 from umc.gui.subtitleeditor.cue_model import CueModel
 from umc.gui.subtitleeditor.dialogs import ShiftDialog, SyncDialog, parse_ms
@@ -63,19 +63,20 @@ class UserError(Exception):
     """A problem to show as it is."""
 
 
-def _read(path: Path, charset: str | None) -> tuple[Path, io.Opened]:
+def _read(path: Path, charset: str | None) -> tuple[Path, io.Opened, Stamp | None]:
     try:
+        stamp = disk_stamp(path)
         data = path.read_bytes()
     except OSError as exc:
         raise UserError(f"“{path.name}” couldn't be opened: {exc.strerror or exc}") from exc
     ext = path.suffix.lower().lstrip(".")
     try:
-        return path, io.open_bytes(data, ext, charset)
+        return path, io.open_bytes(data, ext, charset), stamp
     except SubtitleError as exc:
         raise UserError(f"“{path.name}”: {exc}") from exc
 
 
-def _write(path: Path, data: bytes, fmt: str) -> tuple[Path, io.Opened]:
+def _write(path: Path, data: bytes, fmt: str) -> tuple[Path, io.Opened, Stamp | None]:
     """Temp file in the same folder + os.replace, so a failed save never leaves half a file."""
     fd, tmp = tempfile.mkstemp(prefix=".umc-tmp-", dir=path.parent)
     try:
@@ -87,7 +88,7 @@ def _write(path: Path, data: bytes, fmt: str) -> tuple[Path, io.Opened]:
         with contextlib.suppress(OSError):
             os.unlink(tmp)
         raise UserError(f"“{path.name}” couldn't be saved: {exc.strerror or exc}") from exc
-    return path, io.open_bytes(data, fmt)
+    return path, io.open_bytes(data, fmt), disk_stamp(path)
 
 
 def qt_pos(text: str, i: int) -> int:
@@ -209,6 +210,7 @@ class SubtitleEditorPage(QWidget):
         self.opened: io.Opened = io.new_document("srt")
         self.history = History(self.opened.doc)
         self.path: Path | None = None  # where Save writes (None: ask first)
+        self.disk_stamp: Stamp | None = None  # (mtime, size) of the file at open / last save
         self.source: Path | None = None  # the file opened (shown as the title)
         self._utf8_note = False
         self.problems: list[Problem] = []
@@ -541,10 +543,11 @@ class SubtitleEditorPage(QWidget):
     @Slot(object, object)
     def _job_done(self, job: dict, result: object) -> None:
         if job["kind"] == "open":
-            path, opened = result
+            path, opened, self.disk_stamp = result
             self._load(path, opened)
         else:
-            self._saved(job["doc"], job["fmt"], *result)
+            path, opened, self.disk_stamp = result
+            self._saved(job["doc"], job["fmt"], path, opened)
 
     @Slot(object, str)
     def _job_failed(self, job: dict, message: str) -> None:
@@ -990,6 +993,15 @@ class SubtitleEditorPage(QWidget):
             return False
         if self.path is None:
             return self.save_as()
+        if changed_on_disk(self.path, self.disk_stamp):
+            answer = self.ask(
+                "Changed on disk",
+                f"“{self.path.name}” was changed by another program since you opened it. "
+                "Overwrite it with your version?",
+                ("no", "yes"),
+            )
+            if answer != "yes":
+                return False
         return self._start_save(self.path, self.doc.format)
 
     def save_as(self) -> bool:
