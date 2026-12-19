@@ -142,3 +142,65 @@ def test_camera_photo_to_compressed_tiff_saves(tmp_path):
     assert Image.open(out).getexif().get(0x010F) == "TestCam"
     [plain] = convert([src], "tiff", tmp_path / "plain", tiff_compression="none")
     assert Image.open(plain).getexif().get_ifd(0x8769).get(0x9003) == "2024:05:01 10:00:00"
+
+
+def _cmyk_icc() -> bytes:
+    """A profile whose header says CMYK (Pillow can't make a real one)."""
+    icc = bytearray(_icc())
+    icc[16:20] = b"CMYK"
+    return bytes(icc)
+
+
+def _cmyk_photo(path):
+    Image.new("CMYK", (16, 16), (0, 200, 200, 0)).save(path, icc_profile=_cmyk_icc())
+    return path
+
+
+def test_icc_fits_rules():
+    from umc.converters.imaging import icc_color_space, icc_fits
+
+    assert icc_color_space(_icc()) == "RGB" and icc_color_space(_cmyk_icc()) == "CMYK"
+    assert icc_color_space(b"junk") is None
+    assert icc_fits(_icc(), "RGBA") and not icc_fits(_icc(), "L")
+    assert not icc_fits(_cmyk_icc(), "RGB") and icc_fits(_cmyk_icc(), "CMYK")
+    grey = bytearray(_icc())
+    grey[16:20] = b"GRAY"
+    assert icc_fits(bytes(grey), "L") and not icc_fits(bytes(grey), "RGB")
+
+
+@pytest.mark.parametrize("fmt", ["png", "webp", "tiff"])
+def test_cmyk_profile_not_put_on_rgb_output(tmp_path, fmt):
+    src = _cmyk_photo(tmp_path / "cmyk.jpg")
+    assert Image.open(src).info.get("icc_profile") == _cmyk_icc()
+    [out] = convert([src], fmt, tmp_path / "out")
+    back = Image.open(out)
+    assert back.mode != "CMYK"
+    assert not back.info.get("icc_profile")
+
+
+def test_rgb_profile_not_put_on_grey_output(tmp_path):
+    src = _rotated_photo(tmp_path / "photo.jpg")
+    [out] = convert([src], "png", tmp_path / "out", grayscale=True)
+    back = Image.open(out)
+    assert back.mode in ("L", "LA") and not back.info.get("icc_profile")
+
+
+def test_editor_drops_cmyk_profile(tmp_path):
+    from umc.editor.io import open_files
+    from umc.editor.save import save_document
+
+    src = _cmyk_photo(tmp_path / "cmyk.jpg")
+    doc, errors = open_files([src])
+    assert not errors and doc.icc_profile is None
+    doc.icc_profile = _cmyk_icc()  # e.g. set by older code: still never written
+    dest = tmp_path / "saved.png"
+    save_document(doc, dest, "png")
+    assert not Image.open(dest).info.get("icc_profile")
+
+
+def test_editor_keeps_rgb_profile(tmp_path):
+    from umc.editor.io import open_files
+
+    src = _rotated_photo(tmp_path / "photo.jpg")
+    doc, _ = open_files([src])
+    assert doc.icc_profile == _icc()

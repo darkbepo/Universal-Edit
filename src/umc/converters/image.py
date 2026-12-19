@@ -9,7 +9,14 @@ from pathlib import Path
 from PIL import Image, ImageOps, ImageSequence
 
 from umc.converters.base import Converter
-from umc.converters.imaging import can_save, flatten, open_image, parse_color, to_8bit
+from umc.converters.imaging import (
+    can_save,
+    flatten,
+    icc_fits,
+    open_image,
+    parse_color,
+    to_8bit,
+)
 from umc.core.detect import DetectedFile, MediaFamily
 from umc.core.errors import ConversionError
 from umc.core.job import ConversionJob, unique_path
@@ -285,6 +292,13 @@ class ImageConverter(Converter):
             durations = []
 
         kw = _save_kwargs(o, target, img)
+        # A CMYK / grey profile on the RGB result (or the other way round) makes an invalid
+        # file: keep a profile only where it fits the picture written.
+        if "icc_profile" in kw and not icc_fits(kw["icc_profile"], frames[0].mode):
+            del kw["icc_profile"]
+        for frame in frames:
+            if "icc_profile" in frame.info and not icc_fits(frame.info["icc_profile"], frame.mode):
+                frame.info.pop("icc_profile")
         if exif:
             kw["exif"] = exif
         if not (o.keep_metadata and target in METADATA):

@@ -60,7 +60,7 @@ def load_layers(
 ) -> tuple[list[Layer], tuple[int, int], list[str]]:
     """Layers for ``paths`` (first file at the bottom), the largest size, and error messages.
     ``opened`` collects notices and the first picture's metadata."""
-    from umc.converters.imaging import open_image
+    from umc.converters.imaging import icc_fits, open_image
     from umc.editor.ora import read_ora
 
     layers: list[Layer] = []
@@ -86,7 +86,9 @@ def load_layers(
                     opened.notes.append(note)
                 if not opened.has_metadata:
                     opened.has_metadata = True
-                    opened.icc_profile = raw.info.get("icc_profile") or None
+                    icc = raw.info.get("icc_profile") or None
+                    # The composite is RGB(A): a CMYK / grey profile would be invalid on it.
+                    opened.icc_profile = icc if icc_fits(icc, "RGBA") else None
                     opened.exif = _upright_exif(raw)
         except ConversionError as exc:
             log.warning("editor: couldn't open %s: %s", p, exc)

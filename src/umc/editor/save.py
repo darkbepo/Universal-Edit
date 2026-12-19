@@ -10,7 +10,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from umc.converters.image import IMAGE_FORMATS, ImageConverter, ImageOptions
-from umc.converters.imaging import can_save
+from umc.converters.imaging import can_save, icc_fits
 from umc.core import options as opts
 from umc.core.detect import detect
 from umc.core.errors import ConversionError
@@ -31,7 +31,8 @@ def make_save_job(
     doc: Document, dest: Path, target_id: str, option_values: dict | None, tmp: Path
 ) -> ConversionJob:
     src = tmp / f"{dest.stem or 'image'}.png"
-    meta = {"icc_profile": doc.icc_profile, "exif": doc.exif}
+    icc = doc.icc_profile if icc_fits(doc.icc_profile, "RGBA") else None
+    meta = {"icc_profile": icc, "exif": doc.exif}
     doc.composite().save(src, format="PNG", **{k: v for k, v in meta.items() if v})
     converter = ImageConverter()
     files = [detect(src)]

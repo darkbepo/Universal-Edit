@@ -105,6 +105,36 @@ def can_save(pil_format: str) -> bool:
     return pil_format.upper() in Image.SAVE
 
 
+# Colour space an ICC profile is written for (header bytes 16-19) per Pillow mode it can go on.
+_ICC_SPACE_OF_MODE = {
+    **dict.fromkeys(("RGB", "RGBA", "RGBa", "RGBX", "P", "PA"), "RGB"),
+    **dict.fromkeys(("L", "LA", "La", "1", "I", "F", "I;16", "I;16L", "I;16B", "I;16N"), "GRAY"),
+    "CMYK": "CMYK",
+    "LAB": "Lab",
+}
+
+
+def icc_color_space(icc: bytes | None) -> str | None:
+    """The colour space an ICC profile describes ("RGB", "GRAY", "CMYK" …), or None when the
+    bytes aren't a readable profile."""
+    if not icc or len(icc) < 128 or icc[36:40] != b"acsp":
+        return None
+    try:
+        return icc[16:20].decode("ascii").strip() or None
+    except UnicodeDecodeError:
+        return None
+
+
+def icc_fits(icc: bytes | None, mode: str) -> bool:
+    """Whether ``icc`` may be embedded in a picture of Pillow ``mode`` (a CMYK or grey profile
+    on an RGB picture makes an invalid file). Modes we don't know keep a readable profile."""
+    space = icc_color_space(icc)
+    if space is None:
+        return False
+    want = _ICC_SPACE_OF_MODE.get(mode)
+    return want is None or space == want
+
+
 def parse_color(value: str, default: str = "#ffffff") -> tuple[int, int, int]:
     try:
         return ImageColor.getrgb(value or default)[:3]
