@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from umc.gui.widgets.decimal_box import DecimalSpinBox
 from umc.vectoredit import doc as vdoc
 from umc.vectoredit import shapes
 from umc.vectoredit.doc import Path, VectorDoc
@@ -154,7 +155,7 @@ class AppearancePanel(QFrame):
 
         self.fill_button, self.fill_none = colour_row("Fill", "fill")
         self.stroke_button, self.stroke_none = colour_row("Outline", "stroke")
-        self.width_box = QDoubleSpinBox()
+        self.width_box = DecimalSpinBox()
         self.width_box.setAccessibleName("Outline width")
         self.width_box.setRange(0, 1000)
         self.width_box.setDecimals(2)
@@ -173,7 +174,7 @@ class AppearancePanel(QFrame):
         geo = QFormLayout()
         self.geo: dict[str, QDoubleSpinBox] = {}
         for key, label in (("x", "X"), ("y", "Y"), ("w", "Width"), ("h", "Height")):
-            box = QDoubleSpinBox()
+            box = DecimalSpinBox()
             box.setAccessibleName(label)
             box.setRange(-1e7, 1e7)
             box.setDecimals(3)

@@ -11,7 +11,6 @@ from PySide6.QtWidgets import (
     QCheckBox,
     QColorDialog,
     QComboBox,
-    QDoubleSpinBox,
     QFileDialog,
     QFormLayout,
     QHBoxLayout,
@@ -26,6 +25,7 @@ from PySide6.QtWidgets import (
 )
 
 from umc.core.options import OptionSpec, option_specs
+from umc.gui.widgets.decimal_box import DecimalSpinBox
 
 
 class _TextArea(QPlainTextEdit):
@@ -140,7 +140,7 @@ def _make_editor(spec: OptionSpec, on_change, on_commit=None):
         return box, get_slider, set_slider
 
     if k in ("int", "float"):
-        w = QSpinBox() if k == "int" else QDoubleSpinBox()
+        w = QSpinBox() if k == "int" else DecimalSpinBox()
         if k == "float":
             w.setDecimals(spec.decimals or 2)
         w.setRange(

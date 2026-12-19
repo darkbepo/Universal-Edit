@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
 )
 
 from umc.editor3d.scene import LogoSettings
+from umc.gui.widgets.decimal_box import DecimalSpinBox
 
 MODES = (("alpha", "Transparent background"), ("dark", "Dark parts"), ("light", "Light parts"))
 DETAILS = (("smooth", "Smooth"), ("normal", "Normal"), ("fine", "Fine"))
@@ -40,7 +41,7 @@ def _combo(items) -> QComboBox:
 
 
 def _spin(lo: float, hi: float, value: float, step: float, suffix: str = " mm") -> QDoubleSpinBox:
-    s = QDoubleSpinBox()
+    s = DecimalSpinBox()
     s.setRange(lo, hi)
     s.setDecimals(1)
     s.setSingleStep(step)

@@ -6,7 +6,6 @@ from PySide6.QtWidgets import (
     QButtonGroup,
     QDialog,
     QDialogButtonBox,
-    QDoubleSpinBox,
     QGridLayout,
     QLabel,
     QLineEdit,
@@ -17,6 +16,7 @@ from PySide6.QtWidgets import (
 )
 
 from umc.audioedit.ops import parse_time
+from umc.gui.widgets.decimal_box import DecimalSpinBox
 from umc.subedit.formats import Cue, clock
 
 
@@ -33,7 +33,7 @@ class ShiftDialog(QDialog):
         self.setWindowTitle("Shift times")
         lay = QVBoxLayout(self)
         lay.addWidget(QLabel("Move the subtitles by (seconds; negative = earlier):"))
-        self.amount = QDoubleSpinBox()
+        self.amount = DecimalSpinBox()
         self.amount.setAccessibleName("Seconds")
         self.amount.setRange(-36000, 36000)
         self.amount.setDecimals(3)

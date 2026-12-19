@@ -23,7 +23,6 @@ from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
     QDialogButtonBox,
-    QDoubleSpinBox,
     QFileDialog,
     QFormLayout,
     QFrame,
@@ -47,6 +46,7 @@ from umc.gui.touch import Foldable
 from umc.gui.vectoreditor.canvas import VectorCanvas
 from umc.gui.vectoreditor.panels import AppearancePanel, LayersPanel
 from umc.gui.vectoreditor.shortcuts import SHORTCUTS
+from umc.gui.widgets.decimal_box import DecimalSpinBox
 from umc.vectoredit import doc as vdoc
 from umc.vectoredit import io, pathdata, shapes, xmlsrc
 from umc.vectoredit.doc import Path as ElPath
@@ -150,8 +150,8 @@ class NewDrawingDialog(QDialog):
         for label, *_rest in NEW_SIZES:
             self.preset.addItem(label)
         self.preset.addItem("Custom size")
-        self.width = QDoubleSpinBox()
-        self.height = QDoubleSpinBox()
+        self.width = DecimalSpinBox()
+        self.height = DecimalSpinBox()
         for box in (self.width, self.height):
             box.setRange(0.01, 100000)
             box.setDecimals(2)

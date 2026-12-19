@@ -15,7 +15,6 @@ from PySide6.QtWidgets import (
     QButtonGroup,
     QCheckBox,
     QComboBox,
-    QDoubleSpinBox,
     QFileDialog,
     QFormLayout,
     QFrame,
@@ -44,6 +43,7 @@ from umc.gui.editor3d.gl_view import ModelGLView
 from umc.gui.editor3d.logo_panel import FACE_HINT, LogoPanel
 from umc.gui.editor3d.print_panels import ArrangePanel, CheckPanel
 from umc.gui.viewer.tasks import TaskRunner
+from umc.gui.widgets.decimal_box import DecimalSpinBox
 
 log = logging.getLogger(__name__)
 
@@ -372,7 +372,7 @@ class ViewerPage(QWidget):
         self.material_box.setCurrentText(self.material)
         self.material_box.setToolTip("For the filament estimate")
         self.material_box.currentTextChanged.connect(self._filament_changed)
-        self.infill_box = QDoubleSpinBox()
+        self.infill_box = DecimalSpinBox()
         self.infill_box.setRange(0, 100)
         self.infill_box.setDecimals(0)
         self.infill_box.setSuffix(" % infill")

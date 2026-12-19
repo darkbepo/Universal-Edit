@@ -19,13 +19,14 @@ from PySide6.QtWidgets import (
 )
 
 from umc.editor3d.arrange import BEDS, DEFAULT_BED
+from umc.gui.widgets.decimal_box import DecimalSpinBox
 
 CUSTOM = "Custom size"
 PANEL_W = 320
 
 
 def _spin(lo: float, hi: float, value: float, step: float, suffix: str = " mm") -> QDoubleSpinBox:
-    s = QDoubleSpinBox()
+    s = DecimalSpinBox()
     s.setRange(lo, hi)
     s.setDecimals(1)
     s.setSingleStep(step)

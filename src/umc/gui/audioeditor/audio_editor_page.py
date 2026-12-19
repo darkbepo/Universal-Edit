@@ -21,7 +21,6 @@ from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
     QDialogButtonBox,
-    QDoubleSpinBox,
     QFileDialog,
     QFormLayout,
     QFrame,
@@ -64,6 +63,7 @@ from umc.gui.audioeditor.recorder import Recorder
 from umc.gui.audioeditor.time_box import TimeBox
 from umc.gui.audioeditor.tracks_panel import TracksPanel, clean_name
 from umc.gui.audioeditor.wave_view import WaveView
+from umc.gui.widgets.decimal_box import DecimalSpinBox
 from umc.gui.widgets.flow_layout import FlowLayout
 
 log = logging.getLogger(__name__)
@@ -188,7 +188,7 @@ class AmplifyDialog(QDialog):
     def __init__(self, peak_db: float | None, parent=None) -> None:
         super().__init__(parent)
         self.setWindowTitle("Amplify")
-        self.db = QDoubleSpinBox()
+        self.db = DecimalSpinBox()
         self.db.setRange(ops.GAIN_MIN_DB, ops.GAIN_MAX_DB)
         self.db.setDecimals(1)
         self.db.setSingleStep(1.0)
@@ -232,7 +232,7 @@ class SpeedDialog(QDialog):
         for key, label, _about in SPEED_MODES:
             self.mode.addItem(label, key)
         self.about = QLabel(objectName="Muted")
-        self.amount = QDoubleSpinBox()
+        self.amount = DecimalSpinBox()
         self.amount.setAccessibleName("Amount")
         self.result = QLabel(objectName="Muted")
         form = QFormLayout(self)
@@ -290,12 +290,12 @@ class NoiseDialog(QDialog):
     def __init__(self, reduce_db: float, sensitivity_db: float, smoothing: int, parent=None):
         super().__init__(parent)
         self.setWindowTitle("Reduce noise")
-        self.reduce_db = QDoubleSpinBox()
+        self.reduce_db = DecimalSpinBox()
         self.reduce_db.setRange(noise.REDUCE_MIN, noise.REDUCE_MAX)
         self.reduce_db.setDecimals(0)
         self.reduce_db.setSuffix(" dB")
         self.reduce_db.setValue(reduce_db)
-        self.sensitivity = QDoubleSpinBox()
+        self.sensitivity = DecimalSpinBox()
         self.sensitivity.setRange(noise.SENSITIVITY_MIN, noise.SENSITIVITY_MAX)
         self.sensitivity.setDecimals(1)
         self.sensitivity.setSuffix(" dB")

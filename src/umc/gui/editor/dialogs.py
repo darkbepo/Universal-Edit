@@ -16,7 +16,6 @@ from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
     QDialogButtonBox,
-    QDoubleSpinBox,
     QFormLayout,
     QGridLayout,
     QHBoxLayout,
@@ -33,6 +32,7 @@ from PySide6.QtWidgets import (
 from umc.editor import adjust, effects, filters, ops
 from umc.editor.document import MAX_SIDE, Document
 from umc.gui.editor.canvas import pil_to_qimage
+from umc.gui.widgets.decimal_box import DecimalSpinBox
 from umc.gui.widgets.settings_panel import SettingsPanel
 
 if TYPE_CHECKING:
@@ -382,7 +382,7 @@ class LevelsDialog(_AdjustDialog):
         self.black, self.white = QSpinBox(), QSpinBox()
         self.black.setRange(0, 254)
         self.white.setRange(1, 255)
-        self.gamma = QDoubleSpinBox()
+        self.gamma = DecimalSpinBox()
         self.gamma.setRange(0.1, 9.99)
         self.gamma.setSingleStep(0.05)
         self.gamma.setDecimals(2)
@@ -831,7 +831,7 @@ class FeatherDialog(QDialog):
         super().__init__(parent)
         self.setWindowTitle("Feather selection")
         form = QFormLayout(self)
-        self.radius = QDoubleSpinBox()
+        self.radius = DecimalSpinBox()
         self.radius.setRange(0.5, 250)
         self.radius.setValue(5)
         self.radius.setSuffix(" px")
