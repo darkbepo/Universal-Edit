@@ -97,10 +97,7 @@ class AppController(QObject):
         """Right-click "Quick Convert → <format>": converted at once, next to the originals.
         Every file goes to the one Quick Convert window (Explorer starts us once per file)."""
         w = self._quick_window()
-        if w.done:
-            w.items.clear()  # a new round: last time's results aren't listed again
-            w.index = 0
-        w.add(target_id, paths)
+        w.add(target_id, paths)  # after a finished round, add starts a new list
         self._bring_forward(w)
 
     # ------------------------------------------------------------ viewer

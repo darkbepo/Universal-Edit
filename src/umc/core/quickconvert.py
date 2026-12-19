@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from umc.core import options as opts
-from umc.core.detect import DetectedFile, canonical_ext, detect, family_of_ext
+from umc.core.detect import DetectedFile, MediaFamily, canonical_ext, detect, family_of_ext
 from umc.core.job import ConversionJob
 from umc.core.registry import Target, targets_for
 
@@ -147,12 +147,27 @@ def job_for(
         raise QuickConvertError("Universal Edit doesn't read this kind of file.")
     target = next((t for t in targets_for([f]) if t.id == target_id), None)
     if target is None:
-        raise QuickConvertError("This file can't be converted to that format.")
+        raise QuickConvertError(_why_not(f, target_id))
     cls = target.converter.options_cls
     job = ConversionJob(files=[f], target=target, options=opts.build(cls, opts.defaults(cls)))
     if on_progress is not None:
         job.on_progress = on_progress
     return job
+
+
+def _why_not(f: DetectedFile, target_id: str) -> str:
+    """Why ``target_id`` isn't offered for ``f``. Menus are made per file type, so a video
+    is offered "Extract subtitles" / "Audio only" even when this one has no such track (the
+    converters only leave them out once they know the file)."""
+    if f.family == MediaFamily.VIDEO and target_id.startswith(("subs:", "audio:")):
+        from umc.tools import ffmpeg
+
+        info = ffmpeg.stream_summary(f.path)
+        if info is not None and target_id.startswith("subs:") and not info.text_subtitles:
+            return "This video has no subtitles to extract."
+        if info is not None and target_id.startswith("audio:") and not info.has_audio:
+            return "This video has no sound to extract."
+    return "This file can't be converted to that format."
 
 
 def label_of(target_id: str, path: Path) -> str:

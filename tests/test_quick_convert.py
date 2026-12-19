@@ -186,3 +186,35 @@ def test_cancelled_files_are_not_converted_later(qtbot, media, tmp_path):
     w.add("jpg", [str(c)])  # the next right-click
     qtbot.waitUntil(lambda: w.done, timeout=20000)
     assert (tmp_path / "c.jpg").is_file() and not (tmp_path / "b.jpg").exists()
+
+
+def test_extracting_from_a_video_without_that_track_says_why(media, vmedia, tmp_path):
+    if not (media / "clip.mp4").is_file():
+        pytest.skip("ffmpeg not installed")
+    clip = tmp_path / "clip.mp4"
+    shutil.copy(media / "clip.mp4", clip)
+    assert "subs:srt" in _ids("mp4")  # the menu is per type: other MP4s may have subtitles
+    with pytest.raises(qc.QuickConvertError, match="This video has no subtitles to extract."):
+        qc.job_for(clip, "subs:srt")
+    silent = tmp_path / "blue.mp4"
+    shutil.copy(vmedia / "blue.mp4", silent)
+    with pytest.raises(qc.QuickConvertError, match="This video has no sound to extract."):
+        qc.job_for(silent, "audio:mp3")
+
+
+def test_a_new_batch_after_a_finished_one_starts_a_fresh_list(qtbot, media, tmp_path):
+    from umc.gui import quick_convert
+
+    good = tmp_path / "good.png"
+    shutil.copy(media / "img0.png", good)
+    w = quick_convert.QuickConvertWindow()
+    qtbot.addWidget(w)
+    w._hovered = True
+    w.show()
+    w.add("jpg", [str(good), str(tmp_path / "gone.png")])
+    qtbot.waitUntil(lambda: w.done, timeout=20000)
+    assert w.title.text() == "1 of 2 converted"  # kept open: one failed
+    w.add("webp", [str(good)])  # the next right-click
+    qtbot.waitUntil(lambda: w.done, timeout=20000)
+    assert len(w.items) == 1 and w.title.text() == "Done"
+    assert "gone.png" not in w.problems.text() and w.problems.isHidden()

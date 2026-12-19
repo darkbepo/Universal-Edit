@@ -116,6 +116,8 @@ class QuickConvertWindow(QWidget):
         return not self.busy and self.index >= len(self.items)
 
     def add(self, target_id: str, paths: list[str]) -> None:
+        if self.done and not self.cancelled:  # a new round: last time's list isn't shown again
+            self.items, self.index = [], 0
         if self.cancelled and not self.busy:  # what was left when Cancel was pressed stays undone
             self.items = self.items[: self.index]
         known = {(i.path, i.target_id) for i in self.items[self.index :]}
