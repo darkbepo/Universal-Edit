@@ -304,4 +304,19 @@ describe("xlsx moved rows", () => {
     expect(xlsx.movedFormula("A2", new xlsx.RowMap([1, 3], 3))).toBe("#REF!");
     expect(xlsx.movedFormula("SUM(A2:A2)", new xlsx.RowMap([1, 3], 3))).toBe("SUM(#REF!)");
   });
+
+  it("leaves names that look like cells alone", () => {
+    const rows = new xlsx.RowMap([1, 3, 0, 2], 3);
+    const text = 'ZZZ2*2+A1048577+XFD2+XFE2+"A2"+TBL2[Col]+\\N2+Other!A2+A2';
+    expect(xlsx.movedFormula(text, rows)).toBe('ZZZ2*2+A1048577+XFD4+XFE2+"A2"+TBL2[Col]+\\N2+Other!A2+A4');
+    expect(xlsx.movedFormula("SUM(A2:ZZZ3)", rows)).toBe("SUM(A2:ZZZ3)");
+    expect(xlsx.copiedFormula("ZZZ2+B2+A1048577", 1, 0)).toBe("ZZZ2+B3+A1048577");
+  });
+
+  it("escapes attributes it writes back", () => {
+    expect(xlsx.attrText(new Map([["a", '1"2'], ["b", "&amp;&#10;"], ["c", "x&y<"]]))).toBe(' a="1&quot;2" b="&amp;&#10;" c="x&amp;y&lt;"');
+    expect(xlsx.recalcOnLoad("<workbook><calcPr calcId='1\"x' a='&amp;'/></workbook>")).toBe('<workbook><calcPr calcId="1&quot;x" a="&amp;" fullCalcOnLoad="1"/></workbook>');
+    const orig = { cell: { num: "1" } as never, xml: "<c r=\"A2\"><f aca='x\"y'>A2*2</f><v>1</v></c>", style: "" };
+    expect(xlsx.movedCell(orig, "A4", [2, 0], new xlsx.RowMap([1, 3, 0, 2], 3), new Map(), "")).toBe('<c r="A4"><f aca="x&quot;y">A4*2</f><v>1</v></c>');
+  });
 });

@@ -13,7 +13,10 @@ date again. Rows that were inserted, deleted or sorted take their cells (formula
 height and style along (``Sheet.lines``); this sheet's references in formulas follow the rows
 they point at, like Excel does (a deleted row → ``#REF!``), and shared formulas are written out
 per cell. When anything changed, ``calcChain.xml`` is dropped and the workbook asks Excel /
-LibreOffice to recalculate on opening (``fullCalcOnLoad``), so no stale results are shown."""
+LibreOffice to recalculate on opening (``fullCalcOnLoad``), so no stale results are shown.
+Only formulas follow: merged cells, conditional formats, data validation, hyperlinks and defined
+names keep their old row numbers after rows were moved. A token only counts as a reference when
+it lies on Excel's grid (≤ XFD, ≤ row 1048576), so a name like ``ZZZ2024`` is left alone."""
 
 from __future__ import annotations
 
@@ -178,6 +181,16 @@ def attrs(text: str) -> dict[str, str]:
     return {m[1]: m[2] if m[2] is not None else m[3] for m in _ATTR.finditer(text)}
 
 
+_LOOSE = re.compile(r"&(?![A-Za-z][A-Za-z0-9_.-]*;|#[0-9]+;|#x[0-9A-Fa-f]+;)|[<\"]")
+
+
+def attr_text(attributes: dict[str, str]) -> str:
+    """Attributes as read by ``attrs`` written back in double quotes: a ``"`` from a
+    single-quoted value (or a stray ``&`` / ``<``) is escaped, entities are kept as they were."""
+    esc = {"&": "&amp;", "<": "&lt;", '"': "&quot;"}
+    return "".join(f' {k}="{_LOOSE.sub(lambda m: esc[m[0]], v)}"' for k, v in attributes.items())
+
+
 def _text(xml: str) -> str:
     """The text of <t> runs (phonetic guides left out), XML and Excel escapes undone."""
     xml = _RPH.sub("", xml)
@@ -306,7 +319,7 @@ def _read_sheet(path, xml, name, shared, dates, date1904) -> tuple[SheetPart, Sh
     for rm in _ROW.finditer(m[0] if m else ""):
         ra = attrs(rm[1])
         r = _int(ra.get("r", "")) or r + 1
-        kept = "".join(f' {k}="{v}"' for k, v in ra.items() if k not in ("r", "spans"))
+        kept = attr_text({k: v for k, v in ra.items() if k not in ("r", "spans")})
         if kept:
             row_attrs[r] = kept
         c = -1
@@ -363,12 +376,24 @@ _SHEET_REF = r"(?:[A-Za-z0-9_.]+|'(?:[^']|'')*')!"
 _ONE_REF = r"\$?[A-Z]{1,3}\$?[0-9]+"
 _FORMULA_PART = re.compile(
     r'("(?:[^"]|"")*")'  # a text in quotes: left alone
-    rf"|(?:({_SHEET_REF})|(?<![A-Za-z0-9_.$:!]))"  # a sheet name, or nothing that joins on
-    rf"({_ONE_REF})(?::({_ONE_REF}))?(?![A-Za-z0-9_(!:])"
+    rf"|(?:({_SHEET_REF})|(?<![A-Za-z0-9_.$:!\\]))"  # a sheet name, or nothing that joins on
+    rf"({_ONE_REF})(?::({_ONE_REF}))?(?![A-Za-z0-9_.(!:\[])"
 )
 _PARTS = re.compile(r"(\$?)([A-Z]{1,3})(\$?)([0-9]+)")
 _F = re.compile(_tag("f") + r"([^>]*?)(?:/>|>(.*?)" + _end("f") + ")", re.S)
 MAX_ROW = 1048576
+MAX_COLUMN = 16383  # XFD
+
+
+def _in_grid(*refs: str | None) -> bool:
+    """Whether every reference lies on Excel's grid (≤ XFD, ≤ row 1048576): a defined name such
+    as ``ZZZ2024`` or ``A1048577`` looks like one but isn't, and must not be renumbered."""
+    for ref in refs:
+        if ref:
+            _, col, _, row = _ref_parts(ref)
+            if column_index(col) > MAX_COLUMN or not 1 <= row <= MAX_ROW:
+                return False
+    return True
 
 
 class RowMap:
@@ -431,7 +456,7 @@ def copied_formula(text: str, rows: int, cols: int) -> str:
     """A shared formula's text for a cell ``rows`` / ``cols`` away from its first cell."""
 
     def fix(m: re.Match) -> str:
-        if not m[3]:
+        if not m[3] or not _in_grid(m[3], m[4]):
             return m[0]
         one = (m[2] or "") + _shifted(m[3], rows, cols)
         return f"{one}:{_shifted(m[4], rows, cols)}" if m[4] else one
@@ -451,7 +476,7 @@ def moved_formula(text: str, rows: RowMap, own: str = "") -> str:
     new places; other sheets' are left alone."""
 
     def fix(m: re.Match) -> str:
-        if not m[3] or m[2] and _sheet_name(m[2]) != own.lower():
+        if not m[3] or m[2] and _sheet_name(m[2]) != own.lower() or not _in_grid(m[3], m[4]):
             return m[0]
         q = m[2] or ""
         d1, c1, d2, r1 = _ref_parts(m[3])
@@ -515,7 +540,7 @@ def _moved_cell(
         a["ref"] = _moved_range(a["ref"], rows)
     elif a.get("t") not in (None, "normal"):
         return xml  # data tables: left as they were
-    kept = "".join(f' {k}="{v}"' for k, v in a.items())
+    kept = attr_text(a)
     new_f = f"<{p}f{kept}>{_escape_formula(moved_formula(text, rows, own))}</{p}f>"
     return xml[: f.start()] + new_f + xml[f.end() :]
 
@@ -579,7 +604,7 @@ def recalc_on_load(workbook: str) -> str:
     """workbook.xml asking for every formula to be worked out again when it's opened."""
     m = _CALC_PR.search(workbook)
     if m:
-        rest = "".join(f' {k}="{v}"' for k, v in attrs(m[1]).items() if k != "fullCalcOnLoad")
+        rest = attr_text({k: v for k, v in attrs(m[1]).items() if k != "fullCalcOnLoad"})
         name = re.match(r"<([\w.-]+:)?calcPr", m[0])
         p = (name[1] or "") if name else ""
         return (

@@ -393,3 +393,26 @@ def test_excel_shared_formulas_are_written_out_when_rows_move() -> None:
     assert xlsx.copied_formula("Other!A1", 1, 0) == "Other!A2"
     assert xlsx.moved_formula("A2", xlsx.RowMap((1, 3), 3)) == "#REF!"
     assert xlsx.moved_formula("SUM(A2:A2)", xlsx.RowMap((1, 3), 3)) == "SUM(#REF!)"
+
+
+def test_excel_names_that_look_like_cells_are_left_alone() -> None:
+    rows = xlsx.RowMap((1, 3, 0, 2), 3)
+    text = 'ZZZ2*2+A1048577+XFD2+XFE2+"A2"+TBL2[Col]+\\N2+Other!A2+A2'
+    assert xlsx.moved_formula(text, rows) == (
+        'ZZZ2*2+A1048577+XFD4+XFE2+"A2"+TBL2[Col]+\\N2+Other!A2+A4'
+    )
+    assert xlsx.moved_formula("SUM(A2:ZZZ3)", rows) == "SUM(A2:ZZZ3)"
+    assert xlsx.copied_formula("ZZZ2+B2+A1048577", 1, 0) == "ZZZ2+B3+A1048577"
+
+
+def test_excel_attributes_written_back_are_escaped() -> None:
+    assert xlsx.attr_text({"a": '1"2', "b": "&amp;&#10;", "c": "x&y<"}) == (
+        ' a="1&quot;2" b="&amp;&#10;" c="x&amp;y&lt;"'
+    )
+    wb = "<workbook><calcPr calcId='1\"x' a='&amp;'/></workbook>"
+    assert xlsx.recalc_on_load(wb) == (
+        '<workbook><calcPr calcId="1&quot;x" a="&amp;" fullCalcOnLoad="1"/></workbook>'
+    )
+    orig = xlsx.Original(Num("1"), '<c r="A2"><f aca=\'x"y\'>A2*2</f><v>1</v></c>', "")
+    moved = xlsx._moved_cell(orig, "A4", (2, 0), xlsx.RowMap((1, 3, 0, 2), 3), {}, "")
+    assert moved == '<c r="A4"><f aca="x&quot;y">A4*2</f><v>1</v></c>'

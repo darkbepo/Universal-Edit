@@ -8,7 +8,10 @@
 // styles), row height and style along (Sheet.lines); this sheet's references in formulas follow
 // the rows they point at, like Excel does (a deleted row → #REF!), and shared formulas are
 // written out per cell. When anything changed, calcChain.xml is dropped and the workbook asks
-// Excel / LibreOffice to recalculate on opening (fullCalcOnLoad).
+// Excel / LibreOffice to recalculate on opening (fullCalcOnLoad). Only formulas follow: merged
+// cells, conditional formats, data validation, hyperlinks and defined names keep their old row
+// numbers after rows were moved. A token only counts as a reference when it lies on Excel's grid
+// (≤ XFD, ≤ row 1048576), so a name like ZZZ2024 is left alone.
 
 import { unzipSync, zipSync } from "fflate";
 import { type Cell, display, isMissing, isNum, NUMBER, sameCell } from "./cells";
@@ -153,6 +156,15 @@ export function attrs(text: string): Map<string, string> {
   return new Map([...text.matchAll(ATTR)].map((m) => [m[1], m[2] ?? m[3]]));
 }
 
+const LOOSE = /&(?![A-Za-z][A-Za-z0-9_.-]*;|#[0-9]+;|#x[0-9A-Fa-f]+;)|[<"]/g;
+const ATTR_ESCAPES: Record<string, string> = { "&": "&amp;", "<": "&lt;", '"': "&quot;" };
+
+/** Attributes as read by `attrs` written back in double quotes: a `"` from a single-quoted
+ * value (or a stray `&` / `<`) is escaped, entities are kept as they were. */
+export function attrText(attributes: Iterable<[string, string]>): string {
+  return [...attributes].map(([k, v]) => ` ${k}="${v.replace(LOOSE, (c) => ATTR_ESCAPES[c])}"`).join("");
+}
+
 const unEscaped = (text: string) => text.replace(ESCAPED, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)));
 
 /** The text of <t> runs (phonetic guides left out), XML and Excel escapes undone. */
@@ -272,7 +284,7 @@ function readSheet(path: string, xml: string, name: string, shared: string[], da
   for (const rm of (m ? m[0] : "").matchAll(ROW)) {
     const ra = attrs(rm[1]);
     r = int(ra.get("r") ?? "") || r + 1;
-    const kept = [...ra].filter(([k]) => k !== "r" && k !== "spans").map(([k, v]) => ` ${k}="${v}"`).join("");
+    const kept = attrText([...ra].filter(([k]) => k !== "r" && k !== "spans"));
     if (kept) rowAttrs.set(r, kept);
     let c = -1;
     for (const cm of (rm[2] ?? "").matchAll(CELL)) {
@@ -324,8 +336,8 @@ const SHEET_REF = "(?:[A-Za-z0-9_.]+|'(?:[^']|'')*')!";
 const ONE_REF = "\\$?[A-Z]{1,3}\\$?[0-9]+";
 const FORMULA_PART = new RegExp(
   '("(?:[^"]|"")*")' + // a text in quotes: left alone
-    `|(?:(${SHEET_REF})|(?<![A-Za-z0-9_.$:!]))` + // a sheet name, or nothing that joins on
-    `(${ONE_REF})(?::(${ONE_REF}))?(?![A-Za-z0-9_(!:])`,
+    `|(?:(${SHEET_REF})|(?<![A-Za-z0-9_.$:!\\\\]))` + // a sheet name, or nothing that joins on
+    `(${ONE_REF})(?::(${ONE_REF}))?(?![A-Za-z0-9_.(!:\\[])`,
   "g",
 );
 const PARTS = /^(\$?)([A-Z]{1,3})(\$?)([0-9]+)$/;
@@ -381,6 +393,18 @@ function refParts(ref: string): [string, string, string, number] {
   return [m[1], m[2], m[3], Number(m[4])];
 }
 
+export const MAX_COLUMN = 16383; // XFD
+
+/** Whether every reference lies on Excel's grid (≤ XFD, ≤ row 1048576): a defined name such as
+ * ZZZ2024 or A1048577 looks like one but isn't, and must not be renumbered. */
+function inGrid(...refs: (string | undefined)[]): boolean {
+  return refs.every((ref) => {
+    if (!ref) return true;
+    const [, col, , row] = refParts(ref);
+    return columnIndex(col) <= MAX_COLUMN && row >= 1 && row <= MAX_ROW;
+  });
+}
+
 /** A reference as it reads copied `rows` down and `cols` right ($ parts stay). */
 function shifted(ref: string, rows: number, cols: number): string {
   let [d1, col, d2, row] = refParts(ref);
@@ -392,7 +416,7 @@ function shifted(ref: string, rows: number, cols: number): string {
 /** A shared formula's text for a cell `rows` / `cols` away from its first cell. */
 export function copiedFormula(text: string, rows: number, cols: number): string {
   return text.replace(FORMULA_PART, (all, _q: string, sheet: string | undefined, one: string | undefined, two: string | undefined) => {
-    if (!one) return all;
+    if (!one || !inGrid(one, two)) return all;
     const first = (sheet ?? "") + shifted(one, rows, cols);
     return two ? `${first}:${shifted(two, rows, cols)}` : first;
   });
@@ -408,7 +432,7 @@ function sheetName(qualifier: string): string {
  * places; other sheets' are left alone. */
 export function movedFormula(text: string, rows: RowMap, own = ""): string {
   return text.replace(FORMULA_PART, (all, _q: string, sheet: string | undefined, one: string | undefined, two: string | undefined) => {
-    if (!one || (sheet && sheetName(sheet) !== own.toLowerCase())) return all;
+    if (!one || (sheet && sheetName(sheet) !== own.toLowerCase()) || !inGrid(one, two)) return all;
     const q = sheet ?? "";
     const [d1, c1, d2, r1] = refParts(one);
     if (!two) {
@@ -447,7 +471,7 @@ function sharedFormulas(part: SheetPart): Map<string, [string, number, number]> 
 const escapeFormula = (text: string) => text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 
 /** The original cell at its new place: reference renumbered, formula pointed along. */
-function movedCell(orig: Original, ref: string, at: [number, number], rows: RowMap, shared: Map<string, [string, number, number]>, own: string): string {
+export function movedCell(orig: Original, ref: string, at: [number, number], rows: RowMap, shared: Map<string, [string, number, number]>, own: string): string {
   const xml = orig.xml.replace(/(<(?:[\w.-]+:)?c\b[^>]*?\br=)"[^"]*"/, (_, head: string) => `${head}"${ref}"`);
   const f = new RegExp(F.source, "s").exec(xml);
   if (!f) return xml;
@@ -465,7 +489,7 @@ function movedCell(orig: Original, ref: string, at: [number, number], rows: RowM
   } else if (t !== undefined && t !== "normal") {
     return xml; // data tables: left as they were
   }
-  const kept = [...a].map(([k, v]) => ` ${k}="${v}"`).join("");
+  const kept = attrText(a);
   const newF = `<${p}f${kept}>${escapeFormula(movedFormula(text, rows, own))}</${p}f>`;
   return xml.slice(0, f.index) + newF + xml.slice(f.index + f[0].length);
 }
@@ -511,7 +535,7 @@ const AFTER_CALC = /<(?:[\w.-]+:)?(?:oleSize|customWorkbookViews|pivotCaches|sma
 export function recalcOnLoad(workbook: string): string {
   const m = CALC_PR.exec(workbook);
   if (m) {
-    const rest = [...attrs(m[1])].filter(([k]) => k !== "fullCalcOnLoad").map(([k, v]) => ` ${k}="${v}"`).join("");
+    const rest = attrText([...attrs(m[1])].filter(([k]) => k !== "fullCalcOnLoad"));
     const p = /^<([\w.-]+:)?calcPr/.exec(m[0])?.[1] ?? "";
     return workbook.slice(0, m.index) + `<${p}calcPr${rest} fullCalcOnLoad="1"${m[2]}>` + workbook.slice(m.index + m[0].length);
   }
