@@ -60,12 +60,16 @@ export function visible(spec: OptionSpec, values: Values, targetId: string): boo
 
 /** "90", "1:30", "00:01:30.5" → seconds. Empty → 0. */
 export function parseTime(text: Value): number {
-  if (typeof text === "number") return text;
-  const t = String(text ?? "").trim();
+  const t = typeof text === "number" ? String(text) : String(text ?? "").trim();
   if (!t) return 0;
-  const parts = t.split(":").map(Number);
-  if (parts.some((p) => Number.isNaN(p))) {
+  // "" between colons would be 0 to Number(), so it counts as a mistake like in Python
+  const parts = t.split(":").map((p) => (p.trim() ? Number(p) : NaN));
+  if (parts.some((p) => !Number.isFinite(p))) {
     throw new ConversionError(`“${t}” isn't a valid time. Use seconds or mm:ss.`);
+  }
+  // negative times are refused (FFmpeg would read -ss -2 as "from the start")
+  if (parts.some((p) => p < 0) || t.startsWith("-")) {
+    throw new ConversionError(`“${t}” is before the beginning: times can't be negative.`);
   }
   return parts.reduce((acc, p) => acc * 60 + p, 0);
 }

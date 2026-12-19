@@ -48,6 +48,9 @@ def test_parse_time():
     assert opts.parse_time("") == 0
     with pytest.raises(ConversionError):
         opts.parse_time("abc")
+    for bad in ("-2", "1:-30", "-0:05", "inf", "nan", -1.0):
+        with pytest.raises(ConversionError, match="negative|valid time"):
+            opts.parse_time(bad)
 
 
 def test_page_range():

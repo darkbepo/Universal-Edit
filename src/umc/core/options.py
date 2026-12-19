@@ -14,6 +14,7 @@ Example::
 from __future__ import annotations
 
 import dataclasses
+import math
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
@@ -134,18 +135,25 @@ def build(options_cls: type, values: dict[str, Any] | None = None) -> Any:
 
 
 def parse_time(text: str | float | int) -> float:
-    """Parse ``"90"``, ``"1:30"`` or ``"00:01:30.5"`` into seconds. Empty → 0."""
-    if isinstance(text, int | float):
-        return float(text)
-    text = text.strip()
-    if not text:
-        return 0.0
-    try:
-        parts = [float(p) for p in text.split(":")]
-    except ValueError as exc:
-        from umc.core.errors import ConversionError
+    """Parse ``"90"``, ``"1:30"`` or ``"00:01:30.5"`` into seconds. Empty → 0. Negative or
+    endless times are refused (FFmpeg would read ``-ss -2`` as "from the start")."""
+    from umc.core.errors import ConversionError
 
-        raise ConversionError(f"“{text}” isn't a valid time. Use seconds or mm:ss.") from exc
+    if isinstance(text, int | float):
+        parts = [float(text)]
+        text = f"{text:g}"
+    else:
+        text = text.strip()
+        if not text:
+            return 0.0
+        try:
+            parts = [float(p) for p in text.split(":")]
+        except ValueError as exc:
+            raise ConversionError(f"“{text}” isn't a valid time. Use seconds or mm:ss.") from exc
+    if any(not math.isfinite(p) for p in parts):
+        raise ConversionError(f"“{text}” isn't a valid time. Use seconds or mm:ss.")
+    if any(p < 0 for p in parts) or text.lstrip().startswith("-"):
+        raise ConversionError(f"“{text}” is before the beginning: times can't be negative.")
     seconds = 0.0
     for p in parts:
         seconds = seconds * 60 + p

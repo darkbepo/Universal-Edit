@@ -53,6 +53,7 @@ describe("options", () => {
     expect(parseTime("01:00:01.5")).toBe(3601.5);
     expect(parseTime("")).toBe(0);
     expect(() => parseTime("abc")).toThrow();
+    for (const bad of ["-2", "1:-30", "-0:05", "Infinity", -1]) expect(() => parseTime(bad)).toThrow(/negative|valid time/);
   });
   it("parses page ranges", () => {
     expect(parsePageRange("all", 3)).toEqual([0, 1, 2]);
