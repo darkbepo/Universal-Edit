@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
 
 from umc.core.detect import AUDIO_EXTS, IMAGE_EXTS, VIDEO_EXTS
 from umc.core.errors import ConversionError
+from umc.editor import fonts as font_index
 from umc.gui.touch import Foldable
 from umc.gui.videoedit.dialogs import ExportDialog, LocateDialog
 from umc.gui.videoedit.inspector import Inspector, change_label, target_of
@@ -109,6 +110,7 @@ class VideoEditorPage(QWidget):
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
+        font_index.warm_up()  # text items look fonts up; build the list off the GUI thread
         self.setObjectName("EditorPage")
         self.history: History | None = None
         self.project_path: Path | None = None

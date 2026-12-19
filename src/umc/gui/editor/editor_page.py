@@ -41,6 +41,7 @@ from PySide6.QtWidgets import (
 
 from umc.core.errors import ConversionError
 from umc.editor import clipboard, effects, inpaint, layerfx, ops, selection
+from umc.editor import fonts as font_index
 from umc.editor.document import Document, check_size
 from umc.editor.history import History
 from umc.editor.io import load_layers, open_files
@@ -247,6 +248,7 @@ class EditorPage(QWidget):
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
         self.setObjectName("EditorPage")
+        font_index.warm_up()  # the text tool looks fonts up; build the list off the GUI thread
         self.doc: Document | None = None
         self.history: History | None = None
         self.sources: list[Path] = []

@@ -226,7 +226,8 @@ def _copy_fonts(items: list[TextItem], tmp: Path) -> None:
                 shutil.rmtree(part, ignore_errors=True)
     fonts.mkdir(parents=True, exist_ok=True)
     for t in items:
-        found = find_font(t.font, t.bold, t.italic) if t.font else None
+        face = find_font(t.font, t.bold, t.italic) if t.font else None
+        found = face.path if face else None  # (libass reads every face of a collection)
         if found and not (fonts / found.name).exists():
             try:
                 shutil.copyfile(found, fonts / found.name)

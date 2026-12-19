@@ -77,10 +77,10 @@ class TextSpec:
 def _font(family: str, size: int, bold: bool, italic: bool):
     from umc.editor.fonts import find_font
 
-    path = find_font(family, bold, italic)
-    if path is not None:
+    face = find_font(family, bold, italic)
+    if face is not None:
         try:
-            return ImageFont.truetype(str(path), size)
+            return face.load(size)
         except Exception:
             pass
     return ImageFont.load_default(size)

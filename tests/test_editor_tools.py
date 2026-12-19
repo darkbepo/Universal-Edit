@@ -296,7 +296,7 @@ def test_find_font_dejavu():
 
     if fonts_dir() is None:
         pytest.skip("bundled font not fetched")
-    assert find_font("DejaVu Sans", False, False).name == "DejaVuSans.ttf"
+    assert find_font("DejaVu Sans", False, False).path.name == "DejaVuSans.ttf"
 
 
 def test_render_text_unknown_font_falls_back():
