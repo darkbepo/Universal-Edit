@@ -313,6 +313,18 @@ def test_dialog_when_nothing_is_new(qtbot, monkeypatch):
     assert d.update_button.isHidden() and not d.check_button.isHidden()
 
 
+def test_dialog_when_the_check_failed(qtbot, monkeypatch):
+    from umc.gui import update_dialog
+
+    problem = "Couldn't check for a new version of Universal Edit: no network."
+    monkeypatch.setattr(updater, "check_all", lambda: updater.Report(problems=[problem]))
+    d = update_dialog.UpdateDialog()
+    qtbot.addWidget(d)
+    qtbot.waitUntil(lambda: d.job is None, timeout=5000)
+    assert d.title.text() == "Couldn't check for updates"
+    assert problem in d.status.text() and not d.check_button.isHidden()
+
+
 def test_daily_check_shows_the_button(qtbot, monkeypatch):
     from PySide6.QtCore import QCoreApplication
 

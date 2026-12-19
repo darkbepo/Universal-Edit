@@ -185,7 +185,8 @@ class UpdateDialog(QDialog):
         if report is None:
             self.title.setText("Couldn't check for updates")
             self.status.setText(error or "")
-        elif report.retry_after is not None and not report.anything:
+        elif (report.retry_after is not None or report.problems) and not report.anything:
+            # a check that failed must not read "Everything is up to date"
             self.title.setText("Couldn't check for updates")
             self.status.setText("\n".join(report.problems))
         elif report.anything:
