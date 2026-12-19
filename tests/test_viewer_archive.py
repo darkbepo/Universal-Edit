@@ -135,6 +135,42 @@ def test_parse_tv_listing():
     assert entries[3].modified.year == 2025
 
 
+def test_parse_tv_listing_keeps_entries_with_local_month_names():
+    # A month bsdtar wrote in another language ("maj", "Mär") gives no date, never a lost entry.
+    now = datetime(2026, 11, 20, 12, 0)
+    text = (
+        "-rw-r--r--  0 0      0          12 maj 24  2019 a.txt\n"
+        "-rw-r--r--  0 0      0          12 Mär 24  2019 b.txt\n"
+    )
+    entries = engine.parse_tv_listing(text, now)
+    assert [(e.name, e.modified) for e in entries] == [("a.txt", None), ("b.txt", None)]
+
+
+def test_bsdtar_env_lists_dates_in_english(monkeypatch):
+    monkeypatch.setenv("LC_ALL", "da_DK.UTF-8")
+    monkeypatch.setenv("LANG", "da_DK.UTF-8")
+    monkeypatch.delenv("LC_CTYPE", raising=False)
+    env = engine._bsdtar_env()
+    assert env["LC_TIME"] == "C"
+    assert "LC_ALL" not in env  # it would win over LC_TIME
+    assert env["LC_CTYPE"] == "da_DK.UTF-8"  # file names stay UTF-8
+    assert env["LANG"] == "da_DK.UTF-8"
+
+
+def test_bsdtar_listing_gets_the_english_env(monkeypatch, tmp_path):
+    seen = []
+
+    def fake_run(args, **kw):
+        seen.append(kw.get("env"))
+        return engine.subprocess.CompletedProcess(args, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(engine, "bsdtar_path", lambda: "bsdtar")
+    monkeypatch.setattr(engine.subprocess, "run", fake_run)
+    engine._list_bsdtar(tmp_path / "x.rar")
+    engine._link_names("bsdtar", tmp_path / "x.rar")
+    assert len(seen) == 2 and all(env and env["LC_TIME"] == "C" for env in seen)
+
+
 @pytest.mark.skipif(engine.bsdtar_path() is None, reason="needs bsdtar")
 def test_bsdtar_reads_and_extracts_part(tree_src, tmp_path):
     a = _make(tree_src, tmp_path / "x.zip", "zip")  # bsdtar reads ZIP the way it reads RAR

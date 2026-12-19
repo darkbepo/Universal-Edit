@@ -328,6 +328,19 @@ def bsdtar_path() -> str | None:
     return next((str(p) for p in candidates if p.is_file()), None)
 
 
+def _bsdtar_env() -> dict[str, str]:
+    """The environment for ``bsdtar -tv``: dates in English (``parse_tv_listing`` reads "May",
+    not the Danish "maj"), file names still in the user's character set. LC_ALL would win over
+    LC_TIME, so its value moves to LC_CTYPE (and LANG, if unset) instead."""
+    env = dict(os.environ)
+    every = env.pop("LC_ALL", "")
+    if every:
+        env["LC_CTYPE"] = every
+        env.setdefault("LANG", every)
+    env["LC_TIME"] = "C"
+    return env
+
+
 def _pattern(name: str) -> str:
     """A name as a bsdtar pattern that matches only itself (and, for a folder, what's in it)."""
     return re.sub(r"([\\*?\[])", r"\\\1", norm_name(name))
@@ -388,6 +401,7 @@ def _link_names(tool: str, src: Path) -> set[str]:
             errors="replace",
             timeout=120,
             creationflags=process._creationflags(),
+            env=_bsdtar_env(),
         ).stdout
     except (subprocess.SubprocessError, OSError):
         return set()
@@ -543,7 +557,7 @@ def _list_tar(src: Path) -> Contents:
 # "-rw-r--r--  0 user group  1234 Jun 10 12:00 name" (bsdtar -tv, also Windows' tar.exe)
 _TV_LINE = re.compile(
     r"^(?P<mode>[-dlhbcps][-rwxsStT]{9}\S*)\s+\d+\s+\S+\s+\S+\s+(?P<size>\d+)\s+"
-    r"(?P<mon>[A-Za-z]{3})\s+(?P<day>\d{1,2})\s+(?P<time>\d{1,2}:\d{2}|\d{4})\s(?P<name>.+)$"
+    r"(?P<mon>[^\s\d]+)\s+(?P<day>\d{1,2})\s+(?P<time>\d{1,2}:\d{2}|\d{4})\s(?P<name>.+)$"
 )
 _MONTH_NAMES = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 _MONTHS = {m: n for n, m in enumerate(_MONTH_NAMES, 1)}
@@ -596,6 +610,7 @@ def _list_bsdtar(src: Path) -> Contents:
             errors="replace",
             timeout=300,
             creationflags=process._creationflags(),
+            env=_bsdtar_env(),
         )
     except (subprocess.SubprocessError, OSError) as exc:
         raise ConversionError(f"Couldn't open “{src.name}”.", details=repr(exc)) from exc
