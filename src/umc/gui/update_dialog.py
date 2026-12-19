@@ -13,7 +13,7 @@ import threading
 import time
 from pathlib import Path
 
-from PySide6.QtCore import QObject, QSettings, Qt, Signal
+from PySide6.QtCore import QObject, QSettings, Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QApplication,
     QDialog,
@@ -32,8 +32,13 @@ from umc.tools import updater
 
 log = logging.getLogger(__name__)
 
-LAST_CHECK = "updates/last_check"  # QSettings: when the daily check last ran (time.time())
+LAST_CHECK = "updates/last_check"  # QSettings: when the daily check last started (time.time())
+# QSettings: GitHub refused a check (rate limit) — no background check before this time
+RETRY_AFTER = "updates/retry_after"
 DAY = 24 * 3600
+# After a Linux update the running copy's files have been replaced: it restarts by itself
+# after showing this long that it does.
+RESTART_DELAY_MS = 1500
 
 
 class _Job(QObject):
@@ -102,13 +107,9 @@ def apply(
             return problems, "installer", setup
         return problems, None, None
     if sys.platform.startswith("linux"):
-        deb = None
-        if report.app is not None and not updater.has_apt_source():
-            deb = updater.download_app(report.app, lambda f, m: progress(0.6 * f, m), cancel)
-        packages = updater.linux_packages_for(report)
-        if deb is not None or packages:
-            progress(0.7, "Installing — your password may be asked for…")
-            updater.run_linux_update(deb, packages, cancel)
+        updater.install_linux_update(
+            report.app, updater.linux_packages_for(report), progress, cancel
+        )
         return problems, "restart" if report.app is not None else None, None
     return problems, None, None
 
@@ -121,6 +122,7 @@ class UpdateDialog(QDialog):
         self.report: updater.Report | None = None
         self.job: _Job | None = None
         self._abandoned = False  # closed (Esc / ×) while a job ran: its result is ignored
+        self._restarting = False
         self.title = QLabel(objectName="CardTitle")
         self.lines = QLabel(objectName="Muted")
         self.lines.setWordWrap(True)
@@ -168,6 +170,7 @@ class UpdateDialog(QDialog):
         self.lines.setText("")
         self.status.setText("")
         self._buttons(busy=True)
+        _remember_check()
         self._run(lambda _p, _c: updater.check_all(), self._checked)
 
     def _checked(self, report: updater.Report | None, error: str | None) -> None:
@@ -175,9 +178,14 @@ class UpdateDialog(QDialog):
         if self._abandoned:
             return
         self.report = report
+        if report is not None and report.retry_after is not None:
+            _remember_retry(report.retry_after)
         if report is None:
             self.title.setText("Couldn't check for updates")
             self.status.setText(error or "")
+        elif report.retry_after is not None and not report.anything:
+            self.title.setText("Couldn't check for updates")
+            self.status.setText("\n".join(report.problems))
         elif report.anything:
             self.title.setText("Updates are ready")
             self.lines.setText("\n".join(describe(report)))
@@ -186,7 +194,6 @@ class UpdateDialog(QDialog):
             self.title.setText("Everything is up to date")
             self.lines.setText(f"Universal Edit {__version__}")
             self.status.setText("\n".join(report.problems))
-        _remember_check()
         self._buttons()
 
     # ------------------------------------------------------------ updating
@@ -223,16 +230,24 @@ class UpdateDialog(QDialog):
             updater.start_windows_update(setup)
             QApplication.quit()
             return
-        if then == "restart":
-            self.title.setText("Updated — restart to use the new version")
-        else:
-            self.title.setText("Updated")
         self.lines.setText("")
-        self.status.setText("\n".join(problems))
         self.report = None
-        self._buttons(restart=then == "restart")
+        if then == "restart":
+            # This copy runs on files the update just replaced: start the new one now.
+            self.title.setText("Updated — Universal Edit restarts now…")
+            self.status.setText("\n".join(problems))
+            self._buttons(restart=True)
+            self.close_button.setEnabled(False)
+            QTimer.singleShot(RESTART_DELAY_MS, self.restart)
+            return
+        self.title.setText("Updated")
+        self.status.setText("\n".join(problems))
+        self._buttons()
 
     def restart(self) -> None:
+        if self._restarting:  # the timer and the button
+            return
+        self._restarting = True
         updater.restart_app()
         QApplication.quit()
 
@@ -241,7 +256,7 @@ class UpdateDialog(QDialog):
         self.update_button.setVisible(ready)
         self.restart_button.setVisible(restart and not busy)
         self.check_button.setVisible(not busy and not ready and not restart)
-        self.close_button.setEnabled(not busy)
+        self.close_button.setEnabled(not busy and not restart)
 
     def _abandon(self) -> None:
         if self.job is not None:
@@ -259,16 +274,25 @@ class UpdateDialog(QDialog):
 
 # --------------------------------------------------------------------------- daily check
 def _remember_check() -> None:
+    """Saved when a check *starts*: quick restarts (or a check that never finishes) must not
+    ask GitHub again and again."""
     QSettings().setValue(LAST_CHECK, time.time())
 
 
+def _remember_retry(when: float) -> None:
+    QSettings().setValue(RETRY_AFTER, float(when))
+
+
 def due(now: float | None = None) -> bool:
-    """A day has passed since the last check (installed builds only: a checkout has no
-    release to update to)."""
+    """A day has passed since the last check and GitHub's rate limit (if it refused one) is
+    over (installed builds only: a checkout has no release to update to)."""
     if not getattr(sys, "frozen", False):
         return False
-    last = QSettings().value(LAST_CHECK, 0.0, float) or 0.0
-    return (now if now is not None else time.time()) - last >= DAY
+    now = now if now is not None else time.time()
+    settings = QSettings()
+    last = settings.value(LAST_CHECK, 0.0, float) or 0.0
+    retry = settings.value(RETRY_AFTER, 0.0, float) or 0.0
+    return now - last >= DAY and now >= retry
 
 
 class BackgroundCheck(QObject):
@@ -283,6 +307,7 @@ class BackgroundCheck(QObject):
 
     def start(self) -> None:
         if self._job is None and due():
+            _remember_check()
             self._job = _Job(lambda _p, _c: updater.check_all(), self)
             self._job.finished.connect(self._done)
             self._job.start()
@@ -291,7 +316,8 @@ class BackgroundCheck(QObject):
         self._job = None
         if report is None:
             return
-        _remember_check()
+        if report.retry_after is not None:  # quietly: the next start waits for the reset
+            _remember_retry(report.retry_after)
         if report.anything:
             self.report = report
             self.found.emit(report)

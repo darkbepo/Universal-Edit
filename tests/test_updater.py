@@ -119,15 +119,15 @@ def test_download_needs_a_checksum():
 
 
 def test_linux_update(monkeypatch, tmp_path):
-    script = updater.linux_update_script(tmp_path / "ue.deb", ["universal-edit", "pandoc"])
-    assert "apt-get update" in script and f"apt-get install -y -q '{tmp_path / 'ue.deb'}'" in script
-    assert "--only-upgrade universal-edit pandoc" in script
+    script = updater.linux_update_script(tmp_path / "ue.deb", ["pandoc"])
+    apt = "apt-get -o DPkg::Lock::Timeout=300"  # waits while unattended-upgrades runs
+    assert f"{apt} update -q || true" in script
+    assert f"{apt} install -y -q '{tmp_path / 'ue.deb'}'" in script
+    assert f"{apt} install -y -q --only-upgrade pandoc" in script
     assert "--only-upgrade" not in updater.linux_update_script(tmp_path / "x.deb", [])
     report = updater.Report(app=updater.AppUpdate("9", "u", "s", "n"), linux_packages=["ffmpeg"])
-    monkeypatch.setattr(updater, "has_apt_source", lambda: True)
-    assert updater.linux_packages_for(report) == ["universal-edit", "ffmpeg"]
-    monkeypatch.setattr(updater, "has_apt_source", lambda: False)
-    assert updater.linux_packages_for(report) == ["ffmpeg"]  # the .deb is installed instead
+    # The app always comes from the release's checked .deb, never a (maybe missing) apt source.
+    assert updater.linux_packages_for(report) == ["ffmpeg"]
     monkeypatch.setattr(updater.shutil, "which", lambda name: None)
     with pytest.raises(updater.UpdateError, match="sudo apt update && sudo apt install"):
         updater.run_linux_update(None, ["ffmpeg"], threading.Event())
@@ -135,11 +135,145 @@ def test_linux_update(monkeypatch, tmp_path):
 
 def test_apt_dry_run(monkeypatch):
     class Done:
-        stdout = "Inst ffmpeg [7:6.1] (7:6.1.1 Ubuntu)\nConf ffmpeg\nInst pandoc [3.1] (3.1.3)\n"
+        stdout = (
+            "Inst libavcodec61 [7:6.1] (7:6.1.1 Ubuntu)\nInst ffmpeg [7:6.1] (7:6.1.1 Ubuntu)\n"
+            "Conf ffmpeg\nInst pandoc:amd64 [3.1] (3.1.3)\n"
+        )
 
     monkeypatch.setattr(updater.shutil, "which", lambda name: "/usr/bin/apt-get")
     monkeypatch.setattr(updater.subprocess, "run", lambda *a, **k: Done())
-    assert updater.apt_upgradable() == ["ffmpeg", "pandoc"]
+    assert updater.apt_upgradable() == ["ffmpeg", "pandoc"]  # not the libraries they pull in
+
+
+def _http_error(code, headers, body=b""):
+    import email.message
+    import io
+    import urllib.error
+
+    msg = email.message.Message()
+    for k, v in headers.items():
+        msg[k] = v
+    return urllib.error.HTTPError(
+        "https://api.github.com/x", code, "Forbidden", msg, io.BytesIO(body)
+    )
+
+
+def test_github_rate_limit_is_not_an_offline_message(monkeypatch):
+    import time
+
+    reset = 1_900_000_000
+    limited = _http_error(403, {"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": str(reset)})
+
+    def refuse(req, timeout):
+        raise limited
+
+    monkeypatch.setattr(installer.urllib.request, "urlopen", refuse)
+    with pytest.raises(installer.RateLimited) as caught:
+        installer._get("https://api.github.com/x")
+    err = caught.value
+    assert err.reset_at == reset and "internet" not in str(err)
+    assert "GitHub is busy" in str(err)
+    assert time.strftime("%H:%M", time.localtime(reset)) in str(err)
+    # 429 with Retry-After, and a 403 that only says so in its text
+    err = installer.http_error("u", _http_error(429, {"Retry-After": "120"}), now=1000.0)
+    assert isinstance(err, installer.RateLimited) and err.reset_at == 1120.0
+    body = b'{"message": "API rate limit exceeded for 1.2.3.4."}'
+    err = installer.http_error("u", _http_error(403, {}, body), now=1000.0)
+    assert isinstance(err, installer.RateLimited) and err.reset_at is None
+    assert "Try again in a little while" in str(err)
+    # Any other error code: the server answered, so the connection is fine
+    err = installer.http_error("u", _http_error(404, {}), now=1000.0)
+    assert not isinstance(err, installer.RateLimited)
+    assert "answered with an error (404)" in str(err) and "internet" not in str(err)
+
+
+def test_rate_limit_tells_when_to_check_again(monkeypatch):
+    def limited(url):
+        raise installer.RateLimited("GitHub is busy right now.", reset_at=1234.0)
+
+    monkeypatch.setattr(updater, "_get_json", limited)
+    report = updater.check_all()
+    assert report.retry_after == 1234.0 and report.problems == ["GitHub is busy right now."]
+    monkeypatch.setattr(updater, "_get_json", lambda url: RELEASE)
+    assert updater.check_all().retry_after is None
+
+
+def _fake_linux_update(monkeypatch, tmp_path, *, fails=False, version_after="99.0.0"):
+    folder = tmp_path / "umc-update-x"
+    calls = []
+
+    def download(update, progress, cancel):
+        folder.mkdir()
+        (folder / update.name).write_bytes(b"deb")
+        return folder / update.name
+
+    def run(deb, packages, cancel):
+        assert deb.exists()
+        calls.append((deb.name, packages))
+        if fails:
+            raise updater.UpdateError("apt couldn't finish the update.")
+
+    monkeypatch.setattr(updater, "download_app", download)
+    monkeypatch.setattr(updater, "run_linux_update", run)
+    monkeypatch.setattr(updater, "installed_package_version", lambda package="x": version_after)
+    return folder, calls
+
+
+def test_linux_update_deletes_the_download_and_checks_the_version(monkeypatch, tmp_path):
+    update = updater.AppUpdate("99.0.0", "u", "s", "universal-edit_99.0.0_amd64.deb")
+    folder, calls = _fake_linux_update(monkeypatch, tmp_path)
+    updater.install_linux_update(update, ["ffmpeg"], lambda f, m: None, threading.Event())
+    assert calls == [("universal-edit_99.0.0_amd64.deb", ["ffmpeg"])]
+    assert not folder.exists()
+
+    folder, calls = _fake_linux_update(monkeypatch, tmp_path, fails=True)
+    with pytest.raises(updater.UpdateError):
+        updater.install_linux_update(update, [], lambda f, m: None, threading.Event())
+    assert calls and not folder.exists()  # deleted after a failure too
+
+    folder, calls = _fake_linux_update(monkeypatch, tmp_path, version_after="1.0.0")
+    with pytest.raises(updater.UpdateError, match="didn't get installed .still 1.0.0"):
+        updater.install_linux_update(update, [], lambda f, m: None, threading.Event())
+    assert not folder.exists()
+
+    folder, calls = _fake_linux_update(monkeypatch, tmp_path, version_after=None)
+    with pytest.raises(updater.UpdateError, match="didn't get installed"):
+        updater.install_linux_update(update, [], lambda f, m: None, threading.Event())
+
+
+def test_installed_package_version(monkeypatch):
+    class Done:
+        returncode = 0
+        stdout = "1.2.0-1"
+
+    seen = []
+    monkeypatch.setattr(updater.shutil, "which", lambda name: "/usr/bin/" + name)
+    monkeypatch.setattr(updater.subprocess, "run", lambda args, **k: seen.append(args) or Done())
+    assert updater.installed_package_version() == "1.2.0-1"
+    assert seen[0][1:] == ["-W", "-f=${Version}", "universal-edit"]
+    assert not updater.is_newer("1.2.0", "1.2.0-1")
+    Done.returncode = 1
+    assert updater.installed_package_version() is None
+
+
+def test_a_failed_download_leaves_nothing(monkeypatch, tmp_path):
+    made = []
+    real_mkdtemp = updater.tempfile.mkdtemp
+
+    def mkdtemp(prefix):
+        made.append(Path(real_mkdtemp(prefix=prefix, dir=tmp_path)))
+        return str(made[-1])
+
+    def broken(url, dest, **kw):
+        dest.write_bytes(b"half")
+        raise installer.InstallError("Couldn't reach the download server.")
+
+    monkeypatch.setattr(updater.tempfile, "mkdtemp", mkdtemp)
+    monkeypatch.setattr(installer, "download", broken)
+    update = updater.AppUpdate("99.0.0", "u", "s", "x.deb")
+    with pytest.raises(installer.InstallError):
+        updater.download_app(update, lambda f, m: None, threading.Event())
+    assert made and not made[0].exists()
 
 
 pytest.importorskip("pytestqt")
@@ -199,6 +333,100 @@ def test_daily_check_shows_the_button(qtbot, monkeypatch):
     if later is not w:
         qtbot.addWidget(later)
         assert not later.update_available.isHidden()
+
+
+def test_linux_update_restarts_by_itself(qtbot, monkeypatch):
+    from umc.gui import update_dialog
+
+    monkeypatch.setattr(update_dialog.sys, "platform", "linux")
+    monkeypatch.setattr(update_dialog, "RESTART_DELAY_MS", 10)
+    report = updater.Report(app=updater.AppUpdate("99.0.0", "u", "s", "x.deb"))
+    calls = []
+    monkeypatch.setattr(
+        updater, "install_linux_update", lambda u, pk, p, c: calls.append(("install", u, pk))
+    )
+    monkeypatch.setattr(updater, "restart_app", lambda: calls.append("restart"))
+    monkeypatch.setattr(update_dialog.QApplication, "quit", lambda: calls.append("quit"))
+    d = update_dialog.UpdateDialog(report=report)
+    qtbot.addWidget(d)
+    d.update_button.click()
+    qtbot.waitUntil(lambda: "restarts now" in d.title.text(), timeout=5000)
+    assert not d.restart_button.isHidden() and not d.close_button.isEnabled()
+    assert d.update_button.isHidden() and d.check_button.isHidden()
+    qtbot.waitUntil(lambda: "quit" in calls, timeout=5000)
+    d.restart_button.click()  # pressed too: still only one new copy
+    assert calls == [("install", report.app, []), "restart", "quit"]
+
+
+def _clear_update_settings():
+    from PySide6.QtCore import QSettings
+
+    from umc.gui import update_dialog
+
+    QSettings().remove(update_dialog.LAST_CHECK)
+    QSettings().remove(update_dialog.RETRY_AFTER)
+
+
+def test_daily_check_remembers_its_start_and_the_rate_limit(qtbot, monkeypatch):
+    import time
+
+    from PySide6.QtCore import QSettings
+
+    from umc.gui import update_dialog
+
+    monkeypatch.setattr(update_dialog.sys, "frozen", True, raising=False)
+    _clear_update_settings()
+    try:
+        assert update_dialog.due()
+        started = threading.Event()
+        release = threading.Event()
+        reset = time.time() + 1800
+        limited = updater.Report(problems=["GitHub is busy right now."], retry_after=reset)
+
+        def slow_check():
+            started.set()
+            release.wait(5)
+            return limited
+
+        monkeypatch.setattr(updater, "check_all", slow_check)
+        check = update_dialog.BackgroundCheck()
+        found = []
+        check.found.connect(found.append)
+        check.start()
+        assert started.wait(5)
+        # saved as soon as it starts: a quick restart doesn't ask GitHub again
+        assert QSettings().value(update_dialog.LAST_CHECK, 0.0, float) > 0
+        assert not update_dialog.due()
+        release.set()
+        qtbot.waitUntil(lambda: check._job is None, timeout=5000)
+        assert found == []  # quiet
+        assert QSettings().value(update_dialog.RETRY_AFTER, 0.0, float) == pytest.approx(reset)
+        assert update_dialog.due(now=time.time() + update_dialog.DAY + 60)
+        QSettings().setValue(update_dialog.LAST_CHECK, 0.0)  # a day passed, but GitHub said:
+        assert not update_dialog.due(now=reset - 1)
+        assert update_dialog.due(now=reset + 1)
+    finally:
+        _clear_update_settings()
+
+
+def test_manual_check_shows_the_rate_limit(qtbot, monkeypatch):
+    from PySide6.QtCore import QSettings
+
+    from umc.gui import update_dialog
+
+    _clear_update_settings()
+    try:
+        report = updater.Report(problems=["GitHub is busy right now. Try again after 13:45."])
+        report.retry_after = 1234.0
+        monkeypatch.setattr(updater, "check_all", lambda: report)
+        d = update_dialog.UpdateDialog()
+        qtbot.addWidget(d)
+        qtbot.waitUntil(lambda: d.job is None, timeout=5000)
+        assert d.title.text() == "Couldn't check for updates"
+        assert "Try again after 13:45" in d.status.text()
+        assert QSettings().value(update_dialog.RETRY_AFTER, 0.0, float) == 1234.0
+    finally:
+        _clear_update_settings()
 
 
 def test_closing_the_window_while_updating_never_hands_over(qtbot, monkeypatch, tmp_path):

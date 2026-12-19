@@ -1708,10 +1708,16 @@ Logs: `%LOCALAPPDATA%\UniversalEdit\umc.log` (Windows),
        = `cmd /s /c "start "" /wait setup /SILENT /CLOSEAPPLICATIONS & start "" app"` (one string:
        list quoting breaks cmd) and the app quits; with a new app version add-ons are left to the
        installer's components (an add-on only loads in its own version). Linux: one `pkexec sh -c`
-       (apt-get update, the .deb when there's no apt source, `--only-upgrade` tools), then
-       "Restart now". GUI `gui/update_dialog.py` (`UpdateDialog`, `_Job` thread → signals),
+       (`apt-get -o DPkg::Lock::Timeout=300`: update, always the release's checked .deb — an
+       apt source may not exist yet — and `--only-upgrade` tools; the .deb is deleted after,
+       `dpkg-query` must then show the new version), then the app restarts by itself
+       (`RESTART_DELAY_MS`). A GitHub rate limit (403 / 429) is `installer.RateLimited`
+       ("GitHub is busy … Try again after HH:MM", `Report.retry_after` → QSettings
+       `updates/retry_after`; the daily check waits for it). GUI `gui/update_dialog.py`
+       (`UpdateDialog`, `_Job` thread → signals),
        Settings "Check for updates…", `BackgroundCheck` once a day (installed builds;
-       QSettings `updates/last_check`) → `MainWindow.show_update` ("Update available" pill).
+       QSettings `updates/last_check`, saved when a check starts) → `MainWindow.show_update`
+       ("Update available" pill).
        Until a release is published (roadmap 11) there is nothing to update to. Also fixed:
        `install_calibre` unpacked `latest_calibre()` into two names (it returns three), and a
        missing `}` in `style.qss` made Qt drop every rule after `PanelButton:hover`

@@ -362,23 +362,12 @@ The same desktop app as a `.deb` package for Debian 12 or newer and Ubuntu 24.04
 every editor included, published on the
 [Releases page](https://github.com/darkbepo/Universal-Edit/releases) together with the Windows app.
 
-The easiest way is to add the app's package source once — then it updates with
-the rest of your system (`sudo apt upgrade`):
+Download `universal-edit_<version>_amd64.deb` from the release and install it with
+`sudo apt install ./universal-edit_<version>_amd64.deb`. Later versions come through the app's
+own **Check for updates…** (Settings), which installs the new `.deb` for you.
 
-```bash
-sudo curl -fsSLo /usr/share/keyrings/universal-edit.gpg https://github.com/darkbepo/Universal-Edit/releases/download/apt/universal-edit-archive-keyring.gpg
-```
-
-```bash
-echo "deb [signed-by=/usr/share/keyrings/universal-edit.gpg] https://github.com/darkbepo/Universal-Edit/releases/download/apt ./" | sudo tee /etc/apt/sources.list.d/universal-edit.list
-```
-
-```bash
-sudo apt update && sudo apt install universal-edit
-```
-
-Or download `universal-edit_<version>_amd64.deb` from the release and install it with
-`sudo apt install ./universal-edit_<version>_amd64.deb` (no automatic updates then).
+<!-- An apt package source (updates with `sudo apt upgrade`) is planned; its install steps
+return here once the repository is published (the `apt` release doesn't exist yet). -->
 
 Universal Edit then appears in your app menu, and in each file's **Open with** list (the
 viewer) next to **Convert with Universal Edit**. The first time it starts it asks whether your

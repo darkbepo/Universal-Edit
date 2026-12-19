@@ -4,8 +4,9 @@
   ``UMC_UPDATE_URL``). Windows: its ``UniversalEdit-setup.exe``, checked against the SHA-256
   GitHub publishes for it, run quietly over the installed copy (the per-user install folder
   is writable without admin rights; the installer keeps the chosen editors and switches),
-  then the app starts again. Linux: apt — from the app's apt repository when it's set up,
-  else the release's .deb — in one ``pkexec`` (one password prompt), together with the tools.
+  then the app starts again. Linux: the release's .deb (checked the same way) installed by
+  apt in one ``pkexec`` (one password prompt), together with the tools; then dpkg is asked
+  whether the new version really is installed.
 * **Editors** (Windows add-ons) installed for an older version: downloaded again for this
   one (an add-on only loads in the version it was made for).
 * **Tools**: Windows — LibreOffice, Pandoc, Ghostscript, Calibre and LibreDWG that the app
@@ -25,6 +26,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -95,6 +97,8 @@ class Report:
     addons: list[str] = field(default_factory=list)  # add-on ids made for another version
     linux_packages: list[str] = field(default_factory=list)  # apt packages with an upgrade
     problems: list[str] = field(default_factory=list)  # what couldn't be checked
+    # GitHub refused the check (rate limit): don't ask again before this time (time.time())
+    retry_after: float | None = None
 
     @property
     def anything(self) -> bool:
@@ -185,13 +189,22 @@ def apt_upgradable(packages: tuple[str, ...] = LINUX_TOOL_PACKAGES) -> list[str]
         ).stdout
     except (OSError, subprocess.SubprocessError):
         return []
-    return sorted({m.group(1) for m in re.finditer(r"^Inst (\S+)", out, re.MULTILINE)})
+    # Only the packages asked for: apt also lists the libraries an upgrade pulls in.
+    wanted = set(packages)
+    found = {m.group(1).split(":", 1)[0] for m in re.finditer(r"^Inst (\S+)", out, re.MULTILINE)}
+    return sorted(found & wanted)
 
 
 def check_all() -> Report:
+    from umc.tools.installer import RateLimited
+
     report = Report()
     try:
         report.app = check_app()
+    except RateLimited as exc:
+        log.warning("update check: %s (%s)", exc, exc.details)
+        report.retry_after = exc.reset_at if exc.reset_at is not None else time.time() + 3600
+        report.problems.append(str(exc))
     except Exception as exc:
         log.exception("update check: app")
         report.problems.append(
@@ -255,14 +268,27 @@ def download_app(update: AppUpdate, progress: Progress, cancel: threading.Event)
             "Download it from the release page instead."
         )
     folder = Path(tempfile.mkdtemp(prefix="umc-update-"))
-    return download(
-        update.url,
-        folder / update.name,
-        progress=progress,
-        cancel_event=cancel,
-        label=f"Universal Edit {update.version}",
-        expected_sha256=update.sha256,
-    )
+    try:
+        return download(
+            update.url,
+            folder / update.name,
+            progress=progress,
+            cancel_event=cancel,
+            label=f"Universal Edit {update.version}",
+            expected_sha256=update.sha256,
+        )
+    except BaseException:
+        discard_download(folder / update.name)
+        raise
+
+
+def discard_download(path: Path) -> None:
+    """Delete a downloaded update and the ``umc-update-*`` folder it was put in."""
+    folder = path.parent
+    if folder.name.startswith("umc-update-"):
+        shutil.rmtree(folder, ignore_errors=True)
+    else:
+        path.unlink(missing_ok=True)
 
 
 def windows_restart_command(setup: Path, app_exe: Path) -> str:
@@ -287,26 +313,28 @@ def start_windows_update(setup: Path) -> None:
     )
 
 
-def has_apt_source() -> bool:
-    """The app's apt repository is set up (so ``apt`` itself knows about new versions)."""
-    for p in [Path("/etc/apt/sources.list"), *Path("/etc/apt/sources.list.d").glob("*")]:
-        try:
-            if "Universal-Edit/releases/download/apt" in p.read_text(errors="replace"):
-                return True
-        except OSError:
-            continue
-    return False
+# Wait up to 5 minutes for the dpkg lock: right after logging in, unattended-upgrades often
+# holds it, and apt-get would otherwise fail at once.
+APT_GET = "apt-get -o DPkg::Lock::Timeout=300"
 
 
 def linux_update_script(deb: Path | None, packages: list[str]) -> str:
-    """The commands ``pkexec`` runs as root: refresh apt's lists, then the new .deb (or the
-    package from the app's apt repository) and the tools — only those already installed."""
+    """The commands ``pkexec`` runs as root: refresh apt's lists, then the new .deb and the
+    tools — only those already installed.
+
+    The app itself always comes from the checked .deb of the GitHub release, even when an
+    apt source for it is set up: that source may not exist (yet) or lag behind, and a failing
+    ``apt-get update`` must not stop the update (``|| true``)."""
     names = " ".join(packages)
-    lines = ["set -e", "export DEBIAN_FRONTEND=noninteractive", "apt-get update -q || true"]
+    lines = [
+        "set -e",
+        "export DEBIAN_FRONTEND=noninteractive",
+        f"{APT_GET} update -q || true",
+    ]
     if deb is not None:
-        lines.append(f"apt-get install -y -q '{deb}'")
+        lines.append(f"{APT_GET} install -y -q '{deb}'")
     if names:
-        lines.append(f"apt-get install -y -q --only-upgrade {names}")
+        lines.append(f"{APT_GET} install -y -q --only-upgrade {names}")
     return "\n".join(lines)
 
 
@@ -341,11 +369,59 @@ def run_linux_update(deb: Path | None, packages: list[str], cancel: threading.Ev
 
 
 def linux_packages_for(report: Report) -> list[str]:
-    """What apt is asked to upgrade: the app (from its apt repository) and the tools."""
-    names = list(report.linux_packages)
-    if report.app is not None and has_apt_source():
-        names.insert(0, APT_PACKAGE)
-    return names
+    """What apt is asked to upgrade besides the app's .deb: the tools."""
+    return list(report.linux_packages)
+
+
+def installed_package_version(package: str = APT_PACKAGE) -> str | None:
+    """The version dpkg has installed (None: not installed, or dpkg can't say)."""
+    query = shutil.which("dpkg-query")
+    if query is None:
+        return None
+    try:
+        done = subprocess.run(
+            [query, "-W", "-f=${Version}", package],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            env={**os.environ, "LC_ALL": "C"},
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if done.returncode != 0:
+        return None
+    return done.stdout.strip() or None
+
+
+def install_linux_update(
+    update: AppUpdate | None, packages: list[str], progress: Progress, cancel: threading.Event
+) -> None:
+    """Linux: download the new version's .deb (if there is one), install it and upgrade the
+    tools in one ``pkexec``, delete the download (whatever happened), then make sure dpkg
+    now has the new version."""
+    deb = None
+    if update is not None:
+        deb = download_app(update, lambda f, m: progress(0.6 * f, m), cancel)
+    if deb is None and not packages:
+        return
+    try:
+        progress(0.7, "Installing — your password may be asked for…")
+        run_linux_update(deb, packages, cancel)
+    finally:
+        if deb is not None:
+            discard_download(deb)
+    if update is not None:
+        now = installed_package_version()
+        if now is None or is_newer(update.version, now):
+            log.error("after the update dpkg reports %r, wanted %s", now, update.version)
+            raise UpdateError(
+                f"Universal Edit {update.version} didn't get installed"
+                + (f" (still {now})" if now else "")
+                + ". Download "
+                + update.name
+                + " from the release page and install it with: sudo apt install ./"
+                + update.name
+            )
 
 
 def restart_app() -> None:

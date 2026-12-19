@@ -27,6 +27,8 @@ import shutil
 import sys
 import tempfile
 import threading
+import time
+import urllib.error
 import urllib.request
 import zipfile
 from collections.abc import Callable
@@ -63,10 +65,75 @@ def supported(tool: str) -> bool:
 # --------------------------------------------------------------------------- helpers
 
 
+class RateLimited(InstallError):
+    """The server (GitHub) refuses for now because of too many requests. ``reset_at`` =
+    when it answers again (``time.time()`` seconds), if it said so."""
+
+    def __init__(self, message: str, details: str = "", reset_at: float | None = None) -> None:
+        super().__init__(message, details)
+        self.reset_at = reset_at
+
+
+def _rate_limit_reset(headers, now: float) -> float | None:
+    """When a rate-limited server answers again: GitHub's ``X-RateLimit-Reset`` (epoch
+    seconds), else ``Retry-After`` (seconds from now). None = it didn't say."""
+    try:
+        reset = float(headers.get("X-RateLimit-Reset") or "")
+        if reset > 0:
+            return reset
+    except ValueError:
+        pass
+    try:
+        wait = float(headers.get("Retry-After") or "")
+        if wait >= 0:
+            return now + wait
+    except ValueError:
+        pass
+    return None
+
+
+def http_error(url: str, exc: urllib.error.HTTPError, now: float | None = None) -> InstallError:
+    """The plain-language error for a server that answered with an error code: a GitHub rate
+    limit (403 / 429 with ``X-RateLimit-Remaining: 0``, ``Retry-After`` or "rate limit" in
+    its answer) becomes :class:`RateLimited`; anything else says the server answered with an
+    error — the internet connection is fine then."""
+    now = time.time() if now is None else now
+    headers = exc.headers or {}
+    body = ""
+    with contextlib.suppress(Exception):
+        body = exc.read(2000).decode("utf-8", "replace")
+    details = f"{url}: HTTP {exc.code} {exc.reason} {body[:500]}"
+    limited = exc.code in (403, 429) and (
+        headers.get("X-RateLimit-Remaining") == "0"
+        or headers.get("Retry-After") is not None
+        or "rate limit" in f"{exc.reason} {body}".lower()
+    )
+    if limited:
+        reset = _rate_limit_reset(headers, now)
+        when = (
+            "Try again after " + time.strftime("%H:%M", time.localtime(reset)) + "."
+            if reset is not None and reset > now
+            else "Try again in a little while."
+        )
+        return RateLimited(
+            "GitHub is busy right now (too many update checks). " + when,
+            details=details,
+            reset_at=reset,
+        )
+    return InstallError(
+        f"The download server answered with an error ({exc.code}). Please try again later.",
+        details=details,
+    )
+
+
 def _get(url: str, timeout: float = 30):
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     try:
         return urllib.request.urlopen(req, timeout=timeout)
+    except urllib.error.HTTPError as exc:
+        err = http_error(url, exc)
+        exc.close()
+        raise err from exc
     except OSError as exc:
         raise InstallError(
             "Couldn't reach the download server. Check your internet connection and try again.",
