@@ -95,20 +95,39 @@ export function restyle(ass: string, o: Values, playResY = 1080): string {
   return text.endsWith("\n") ? text : text + "\n";
 }
 
+/** Subtitle text moved `seconds` in time → [text, its format] (port of `shift_text`). Cues that
+ * end at or before 0 are dropped and earlier starts become 0 (FFmpeg's -itsoffset re-bases a
+ * negative shift to start at 0 and writes negative ASS / LRC times). SMI comes back as SRT. */
+export async function shiftText(text: string, fmt: string, seconds: number): Promise<[string, string]> {
+  const formats = await import("../subedit/formats");
+  fmt = fmt.toLowerCase();
+  let doc;
+  try {
+    doc = formats.parse(text.replace(/\r\n?/g, "\n"), fmt);
+  } catch (e) {
+    if (e instanceof formats.SubtitleError) throw new ConversionError(e.message);
+    throw e;
+  }
+  const delta = Math.round(seconds * 1000);
+  const cues = doc.cues.filter((c) => c.end + delta > 0).map((c) => ({ ...c, start: Math.max(0, c.start + delta), end: c.end + delta }));
+  const out = formats.WRITE_FORMATS.includes(fmt) ? fmt : "srt";
+  return [formats.write({ ...doc, cues }, out), out];
+}
+
 let workCounter = 0;
 
-/** Write a UTF-8 copy of a subtitle file into FFmpeg's file system. */
+/** Write a UTF-8 copy of a subtitle file into FFmpeg's file system, shifted in time when asked. */
 async function normalise(ff: Engine, f: InputFile, o: Values): Promise<string> {
-  const text = decode(new Uint8Array(await f.file.arrayBuffer()), String(o.charset));
-  const path = `/sub${++workCounter}.${f.ext}`;
+  let text = decode(new Uint8Array(await f.file.arrayBuffer()), String(o.charset));
+  let ext = f.ext;
+  if (Number(o.shift)) [text, ext] = await shiftText(text, ext, Number(o.shift));
+  const path = `/sub${++workCounter}.${ext}`;
   await ff.ff.writeFile(path, new TextEncoder().encode(text));
   return path;
 }
 
 async function convertSub(ff: Engine, src: string, dest: string, fmt: string, o: Values, name: string, map = "0:s:0"): Promise<Uint8Array> {
-  const args = [];
-  if (Number(o.shift)) args.push("-itsoffset", Number(o.shift).toFixed(3));
-  args.push("-i", src, "-map", map);
+  const args = ["-i", src, "-map", map];
   if (CODEC[fmt]) args.push("-c:s", CODEC[fmt]);
   args.push("-f", MUXER[fmt], dest);
   await ff.run(args, 0, () => {}, `Couldn't convert “${name}”.`);
@@ -170,7 +189,8 @@ export const subtitleExtractConverter: Converter = {
           throw new ConversionError(`“${f.name}” has no text subtitles.${streams.length ? " Its subtitles are pictures (Blu-ray/DVD style), which can't be turned into text." : ""}`);
         }
         for (const s of text) {
-          const data = await convertSub(ff, path, `/out.${target.ext}`, target.ext, o, f.name, `0:s:${s.index}`);
+          let data = await convertSub(ff, path, `/out.${target.ext}`, target.ext, o, f.name, `0:s:${s.index}`);
+          if (Number(o.shift)) data = new TextEncoder().encode((await shiftText(new TextDecoder().decode(data), target.ext, Number(o.shift)))[0]);
           out.push({ name: `${baseName(f.name)}.${s.language || `track${s.index + 1}`}.${target.ext}`, data, type: MIME[target.ext] });
         }
       } finally {

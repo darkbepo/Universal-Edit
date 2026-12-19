@@ -3,7 +3,7 @@ import { canonicalExt, familyOfExt } from "../src/core/detect";
 import { defaults } from "../src/core/options";
 import { targetsFor } from "../src/core/registry";
 import type { InputFile } from "../src/core/types";
-import { decode, guessLanguage, ISO639_2, restyle, subtitleConverter } from "../src/converters/subtitles";
+import { decode, guessLanguage, ISO639_2, restyle, shiftText, subtitleConverter } from "../src/converters/subtitles";
 import py from "../../src/umc/converters/subtitles.py?raw";
 
 const file = (name: string): InputFile => {
@@ -24,6 +24,12 @@ describe("subtitles", () => {
     expect(guessLanguage("movie.srt")).toBe("und");
     const desktop = Object.fromEntries([...py.matchAll(/"([a-z]{2})": "([a-z]{3})"/g)].map((m) => [m[1], m[2]]));
     expect(desktop).toEqual(ISO639_2);
+  });
+
+  it("shifts earlier like the desktop app: cues ending before 0 dropped, starts clamped", async () => {
+    const srt = "1\n00:00:01,000 --> 00:00:02,500\nGone\n\n2\n00:00:02,000 --> 00:00:04,000\nCut short\n\n3\n00:00:05,000 --> 00:00:07,000\nKept\n";
+    expect(await shiftText(srt, "srt", -3)).toEqual(["1\n00:00:00,000 --> 00:00:01,000\nCut short\n\n2\n00:00:02,000 --> 00:00:04,000\nKept\n", "srt"]);
+    expect((await shiftText(srt, "srt", 1.5))[0]).toContain("00:00:02,500 --> 00:00:04,000\nGone");
   });
 
   it("restyles only the Default style", () => {

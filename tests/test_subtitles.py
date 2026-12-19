@@ -5,7 +5,13 @@ from pathlib import Path
 import pytest
 
 from tests.conftest import convert, needs_ffmpeg
-from umc.converters.subtitles import SubtitleOptions, decode, guess_language, restyle
+from umc.converters.subtitles import (
+    SubtitleOptions,
+    decode,
+    guess_language,
+    restyle,
+    shift_text,
+)
 from umc.core.detect import MediaFamily, detect
 from umc.core.registry import targets_for
 
@@ -167,3 +173,45 @@ def test_burn_changes_only_the_subtitle_area(subs, media, tmp_path):
     bottom = diff.crop((0, h // 2, w, h)).histogram()[255]
     top = diff.crop((0, 0, w, h // 3)).histogram()[255]
     assert bottom > 300 and top < 50
+
+
+LATE = (
+    "1\n00:00:01,000 --> 00:00:02,500\nGone\n\n"
+    "2\n00:00:02,000 --> 00:00:04,000\nCut short\n\n"
+    "3\n00:00:05,000 --> 00:00:07,000\nKept\n"
+)
+
+
+@pytest.mark.parametrize("target", ["vtt", "ass", "lrc"])
+def test_negative_shift_moves_cues_earlier(tmp_path, target):
+    src = tmp_path / "late.srt"
+    src.write_text(LATE, encoding="utf-8")
+    [out] = convert([src], target, tmp_path / "o", shift=-3)
+    text = out.read_text(encoding="utf-8")
+    assert "Gone" not in text  # ended before 0
+    assert "-" not in text.replace("-->", "")  # no negative times anywhere
+    if target == "vtt":
+        assert "00:00.000 --> 00:01.000" in text and "00:02.000 --> 00:04.000" in text
+    if target == "ass":
+        assert "0:00:02.00,0:00:04.00" in text and "0:00:00.00,0:00:01.00" in text
+    if target == "lrc":
+        assert "[00:02.00]Kept" in text and "[00:00.00]Cut short" in text
+
+
+def test_negative_shift_on_an_extracted_track(subs, media, tmp_path):
+    src = tmp_path / "late.srt"
+    src.write_text(LATE, encoding="utf-8")
+    [mkv] = convert([media / "clip.mp4", src], "subtrack:mkv", tmp_path)
+    [srt] = convert([mkv], "subs:srt", tmp_path / "x", shift=-3)
+    text = srt.read_text(encoding="utf-8")
+    assert "Gone" not in text
+    # the MKV mux itself may add the clip's few-ms start offset
+    assert "00:00:00,000 --> 00:00:01,0" in text and "00:00:02,0" in text
+
+
+def test_shift_text_matches_the_web():  # same case as web/tests/subtitles.test.ts
+    assert shift_text(LATE, "srt", -3) == (
+        "1\n00:00:00,000 --> 00:00:01,000\nCut short\n\n2\n00:00:02,000 --> 00:00:04,000\nKept\n",
+        "srt",
+    )
+    assert "00:00:02,500 --> 00:00:04,000\nGone" in shift_text(LATE, "srt", 1.5)[0]

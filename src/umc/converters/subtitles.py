@@ -7,6 +7,7 @@ bundled DejaVu Sans font so it looks the same on every computer.
 
 from __future__ import annotations
 
+import math
 import re
 import shutil
 import sys
@@ -200,10 +201,39 @@ def fonts_dir() -> Path | None:
     return d if (d / "DejaVuSans.ttf").is_file() else None
 
 
+def shift_text(text: str, fmt: str, seconds: float) -> tuple[str, str]:
+    """Subtitle text moved ``seconds`` in time → (text, its format). Cues that end at or before 0
+    are dropped and earlier starts become 0 (FFmpeg's ``-itsoffset`` re-bases a negative shift
+    to start at 0, and writes negative ASS / LRC times). SMI can't be written, so it comes back
+    as SRT."""
+    from dataclasses import replace
+
+    from umc.subedit import formats
+
+    fmt = fmt.lower()
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    try:
+        doc = formats.parse(text, fmt)
+    except formats.SubtitleError as exc:
+        raise ConversionError(str(exc)) from exc
+    delta = math.floor(seconds * 1000 + 0.5)  # like JavaScript's Math.round (web port)
+    cues = tuple(
+        replace(c, start=max(0, c.start + delta), end=c.end + delta)
+        for c in doc.cues
+        if c.end + delta > 0
+    )
+    out = fmt if fmt in formats.WRITE_FORMATS else "srt"
+    return formats.write(replace(doc, cues=cues), out), out
+
+
 def _normalise(f: DetectedFile, tmp: Path, o: SubtitleOptions) -> Path:
-    """UTF-8 copy of a subtitle file with the right extension for FFmpeg's probe."""
+    """UTF-8 copy of a subtitle file with the right extension for FFmpeg's probe, already
+    shifted in time when asked."""
     text = decode(f.path.read_bytes(), o.charset)
-    out = tmp / f"in-{abs(hash(f.path))}.{f.ext}"
+    ext = f.ext
+    if o.shift:
+        text, ext = shift_text(text, ext, o.shift)
+    out = tmp / f"in-{abs(hash(f.path))}.{ext}"
     out.write_text(text, encoding="utf-8", newline="\n")
     return out
 
@@ -211,10 +241,7 @@ def _normalise(f: DetectedFile, tmp: Path, o: SubtitleOptions) -> Path:
 def _convert_sub(
     src: Path, dest: Path, fmt: str, o: SubtitleOptions, job: ConversionJob, name: str
 ) -> None:
-    args = []
-    if o.shift:
-        args += ["-itsoffset", f"{o.shift:.3f}"]
-    args += [
+    args = [
         "-i",
         str(src),
         "-map",
@@ -339,10 +366,7 @@ class SubtitleExtractConverter(Converter):
             for s in text:
                 tag = s.language or f"track{s.index + 1}"
                 dest = unique_path(job.output_dir_for(f.path), f"{f.path.stem}.{tag}", fmt)
-                args = []
-                if o.shift:
-                    args += ["-itsoffset", f"{o.shift:.3f}"]
-                args += [
+                args = [
                     "-i",
                     str(f.path),
                     "-map",
@@ -360,6 +384,10 @@ class SubtitleExtractConverter(Converter):
                     cancel_event=job.cancel_event,
                     error_message=f"Couldn't extract subtitles from “{f.name}”.",
                 )
+                if o.shift:  # shifted here: -itsoffset re-bases a negative shift to 0
+                    raw = dest.read_text(encoding="utf-8", errors="replace")
+                    shifted, _ = shift_text(raw, fmt, o.shift)
+                    dest.write_text(shifted, encoding="utf-8", newline="\n")
                 outputs.append(dest)
         job.report(1.0, "Done")
         return outputs
