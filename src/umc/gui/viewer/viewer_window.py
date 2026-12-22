@@ -414,17 +414,21 @@ class ViewerWindow(QMainWindow):
         files = tuple(dict.fromkeys(Path(p).resolve() for p in paths))
         together = browse.Together(files)
         select = self.shown if more and self.shown in files else files[0]
-        if more and self.history.current == self.location:
-            self.history.current = together  # not one Back step per file
-        self.navigate(together, select=select)
+        self.navigate(together, select=select, replace=more)
 
     def navigate(
-        self, location: browse.Location, select: Path | None = None, record: bool = True
+        self,
+        location: browse.Location,
+        select: Path | None = None,
+        record: bool = True,
+        replace: bool = False,
     ) -> None:
         """List ``location`` in the side list and show ``select`` (else its first file)."""
         if not self._leave_ok():
             return
-        if record:
+        if replace and isinstance(self.history.current, browse.Together):
+            self.history.current = location  # the same list, grown: not one Back step per file
+        elif record:
             self.history.visit(location)
         self.location = location
         self._watch(location)

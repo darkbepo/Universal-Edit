@@ -213,13 +213,13 @@ class Playback(QObject):
         from PySide6.QtMultimedia import QMediaPlayer
 
         stopped = self.player.playbackState() == QMediaPlayer.PlaybackState.StoppedState
-        if stopped and not self.sound_only and self.player.duration() > 0:
+        if stopped and not self.sound_only and not self.player.source().isEmpty():
             self.player.pause()  # a stopped player shows no picture
-        self.player.setPosition(max(0, min(ms, self.player.duration())))
+        total = self.player.duration()  # 0 = the file doesn't say (recorded in a browser …)
+        self.player.setPosition(max(0, min(ms, total) if total > 0 else ms))
 
     def skip(self, ms: int) -> None:
-        if self.player.duration() > 0:
-            self.seek(self.player.position() + ms)
+        self.seek(self.player.position() + ms)
 
     def begin_scrub(self) -> None:
         """The slider was grabbed: hold still, so dragging to the end doesn't finish the file."""
@@ -229,14 +229,27 @@ class Playback(QObject):
             if self._scrub_plays:
                 self.player.pause()
 
-    def end_scrub(self) -> None:
+    def end_scrub(self, leaving: bool = False) -> None:
+        """The slider was let go: play on. At the very end there's nothing left to play (Qt
+        would hang there or start over), so that counts as finished — not when ``leaving``."""
         plays, self._scrub_plays, self._scrubbing = self._scrub_plays, False, False
-        if plays:
+        if not plays:
+            return
+        if not self.at_end():
             self.player.play()
+        elif not leaving:
+            self._finish()
+
+    def _finish(self) -> None:
+        if self.looping:
+            self.seek(0)
+            self.player.play()
+        else:
+            self.ended.emit()
 
     def step_frame(self, delta: int) -> None:
         """One picture back (-1) or on (1); pauses."""
-        if self.sound_only or self.player.duration() <= 0:
+        if self.sound_only:
             return
         if self.playing():
             self.player.pause()
@@ -270,11 +283,9 @@ class Playback(QObject):
         self.set_speed(SPEEDS[max(0, min(len(SPEEDS) - 1, near + delta))])
 
     def set_looping(self, on: bool) -> None:
-        from PySide6.QtMultimedia import QMediaPlayer
-
+        """Start over at the end. Not Qt's ``setLoops``: it decides seconds ahead of the end, so
+        switching it near the end did nothing."""
         self.looping = on
-        loops = QMediaPlayer.Loops.Infinite if on else QMediaPlayer.Loops.Once
-        self.player.setLoops(loops)
 
     def close(self) -> None:
         # No stop(): a video that played on after its picture moved nowhere (the mini player
@@ -297,7 +308,7 @@ class Playback(QObject):
         elif status == state.EndOfMedia:
             ran, self._ran = self._ran, False
             if ran:  # not when a paused video was only dragged there
-                self.ended.emit()
+                self._finish()
         elif status == state.InvalidMedia:
             self.failed.emit(self.error)
 
@@ -310,11 +321,8 @@ class Playback(QObject):
     def _finish_silent_song(self, ms: int) -> None:
         """Without a sound device Qt never reports a song's end: it stays "playing" there."""
         if 0 < self.player.duration() <= ms and self.playing():
-            if self.looping:
-                self.player.setPosition(0)
-            else:
-                self.player.pause()
-                self.ended.emit()
+            self.player.pause()
+            self._finish()
 
     def _watch_sink(self) -> None:
         """Follow the pictures of the view this plays in."""
@@ -663,7 +671,7 @@ class MediaView(QWidget):
     def detach(self) -> Playback | None:
         pb, self.playback = self.playback, None
         if pb is not None:
-            pb.end_scrub()
+            pb.end_scrub(leaving=True)
             player = pb.player
             for signal, slot in (
                 (player.durationChanged, self._on_duration),
@@ -757,6 +765,7 @@ class MediaView(QWidget):
     def _let_go(self) -> None:
         if self.playback is not None:
             self.playback.end_scrub()
+        self._update_button()
 
     # ------------------------------------------------------------ player → controls
     def _seek(self, ms: int) -> None:
@@ -870,7 +879,7 @@ class MiniPlayer(QFrame):
     def detach(self) -> Playback | None:
         pb, self.playback = self.playback, None
         if pb is not None:
-            pb.end_scrub()
+            pb.end_scrub(leaving=True)
             player = pb.player
             for signal, slot in (
                 (player.durationChanged, self._on_duration),
@@ -911,6 +920,7 @@ class MiniPlayer(QFrame):
     def _let_go(self) -> None:
         if self.playback is not None:
             self.playback.end_scrub()
+        self._update_button()
 
     def _reopen(self) -> None:
         if self.playback is not None:

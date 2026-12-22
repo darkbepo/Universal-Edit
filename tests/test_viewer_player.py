@@ -154,11 +154,50 @@ def test_dragging_to_the_end_and_back_goes_on_playing(qtbot, viewer, folder):
     qtbot.waitUntil(lambda: 400 < pb.player.position() < 1500, timeout=5000)
 
 
+@pytest.mark.parametrize("name", ["a.mp4", "later.mp4", "tone.wav"])
+def test_letting_go_at_the_very_end_finishes(qtbot, viewer, folder, name):
+    viewer.open_path(folder / name)
+    pb = viewer.media.playback
+    qtbot.waitUntil(lambda: pb.playing() and pb.player.position() > 100, timeout=10000)
+    ended = []
+    pb.ended.connect(lambda: ended.append(1))
+    slider = viewer.media.position
+    slider.grabbed.emit()
+    viewer.media._seek(pb.player.duration())
+    qtbot.wait(300)
+    slider.dropped.emit()
+    qtbot.wait(500)
+    assert ended == [1] and pb.at_end() and not pb.active()
+    assert viewer.media.play_button.toolTip().startswith("Play")
+    pb.set_looping(True)
+    viewer._space()
+    slider.grabbed.emit()
+    viewer.media._seek(pb.player.duration())
+    slider.dropped.emit()
+    assert pb.playing() and not pb.at_end()
+
+
+def test_a_video_that_doesnt_say_how_long_it_is(qtbot, viewer, folder):
+    """Recorded in a browser, for example: jumping still works."""
+    live = folder / "live.webm"
+    command = [shutil.which("ffmpeg"), "-v", "error", "-i", str(folder / "a.mp4"), "-c:v"]
+    made = subprocess.run([*command, "libvpx", "-g", "5", "-live", "1", str(live)])
+    if made.returncode:
+        pytest.skip("this ffmpeg has no VP8 encoder")
+    pb = _open_playing(qtbot, viewer, live)
+    if pb.player.duration() > 0:
+        pytest.skip("Qt worked the length out")
+    pb.seek(1200)
+    qtbot.wait(150)
+    assert pb.player.position() >= 1200
+
+
 def test_repeat_starts_again_by_itself(qtbot, viewer, folder):
     pb = _open_playing(qtbot, viewer, folder / "a.mp4")
-    viewer.media.loop_button.click()
+    pb.seek(1500)
+    qtbot.waitUntil(lambda: pb.player.position() > 1600, timeout=5000)
+    viewer.media.loop_button.click()  # near the end: Qt has read the file to its end by now
     assert pb.looping and viewer.media.loop_button.isChecked()
-    pb.seek(1700)
     qtbot.waitUntil(lambda: 0 < pb.player.position() < 1000, timeout=8000)
     assert pb.playing()
     viewer.media.loop_button.click()
@@ -426,7 +465,8 @@ def test_explorers_separate_starts_are_grouped(qtbot, folder, monkeypatch):
     c.view(folder / "a.mp4")
     assert [p.name for p in c.viewer.items] == ["img0.png", "img1.png", "a.mp4"]
     assert c.viewer.shown.name == "img1.png"  # the first one opened stays
-    assert not c.viewer.history.can_back()
+    c.viewer.go_back()  # one step, however many files arrived
+    assert c.viewer.location == folder and not c.viewer.history.can_back()
     monkeypatch.setattr(launcher, "VIEW_GROUP_SECONDS", 0.0)
     c.view(folder / "img1.png")
     assert c.viewer.location == folder
