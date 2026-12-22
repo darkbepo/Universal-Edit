@@ -1,5 +1,12 @@
 # Session log
 
+## 2026-12-22: Prepare release 1.2.6
+- By: Claude Code · cloud · 2026-12-22 14:20
+- Done: Version 1.2.6. Trial builds of the Windows and Linux packages pass; fixed one viewer test that assumed Linux (deleting a file still being read, Windows' grouping of files opened together).
+- Next: Owner makes the v1.2.6 tag, then check the viewer on beslintu (screen staying on, several files from GNOME Files, full screen).
+- Blockers: None
+- Spec status: 019 in progress until checked on beslintu.
+
 ## 2026-12-22: Viewer round (spec 019)
 - By: Claude Code · cloud · 2026-12-22 09:40
 - Done: Reviewed the viewer with real files, fixed 14 problems (video endings, scrubbing, files opened together, reopening, full screen, big folders …) and added media and picture controls.
