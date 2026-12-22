@@ -442,9 +442,11 @@ def test_full_screen_shows_only_the_file(qtbot, viewer, folder):
 
 
 # --------------------------------------------------------------------------- files, folders
-def test_files_from_different_folders_open_together(qtbot, folder, media):
+def test_files_from_different_folders_open_together(qtbot, folder, media, monkeypatch):
+    from umc.gui import launcher
     from umc.gui.launcher import AppController
 
+    monkeypatch.setattr(launcher, "VIEW_GROUP_SECONDS", 0.0)  # Windows would add img1.png below
     other = folder / "other"
     other.mkdir()
     shutil.copy(media / "img1.png", other / "img0.png")
