@@ -23,6 +23,11 @@ def clips(tmp_path_factory):
     for name, source in (("a.mp4", "testsrc2"), ("b.mp4", "testsrc")):
         video = ["-f", "lavfi", "-i", f"{source}=s=160x120:r=20:d=2", "-pix_fmt", "yuv420p"]
         subprocess.run([ffmpeg, "-v", "error", *video, str(folder / name)], check=True)
+    # the sound goes on after the pictures end, as in many real files
+    video = ["-f", "lavfi", "-i", "testsrc2=s=160x120:r=20:d=2"]
+    for name, sound in (("late.mp4", "2.2"), ("later.mp4", "3.5")):
+        tail = ["-f", "lavfi", "-i", f"sine=300:d={sound}", "-pix_fmt", "yuv420p"]
+        subprocess.run([ffmpeg, "-v", "error", *video, *tail, str(folder / name)], check=True)
     tone = ["-f", "lavfi", "-i", "sine=440:d=3", str(folder / "tone.wav")]
     subprocess.run([ffmpeg, "-v", "error", *tone], check=True)
     return folder
@@ -88,6 +93,42 @@ def test_a_finished_video_keeps_its_last_picture_and_can_be_scrubbed(qtbot, view
     qtbot.waitUntil(lambda: pb.player.position() > 600, timeout=5000)
 
 
+@pytest.mark.parametrize("name", ["late.mp4", "later.mp4"])
+def test_sound_longer_than_the_pictures(qtbot, viewer, folder, name):
+    pb = _open_playing(qtbot, viewer, folder / name)
+    ended = []
+    pb.ended.connect(lambda: ended.append(1))
+    qtbot.waitUntil(lambda: pb.at_end() and not pb.playing(), timeout=15000)
+    qtbot.wait(400)
+    assert ended == [1] and _picture(viewer)
+    pb.seek(500)
+    sink = viewer.media.video.videoSink()
+    qtbot.waitUntil(lambda: 400_000 <= sink.videoFrame().startTime() <= 550_000, timeout=5000)
+    pb.seek(pb.player.duration() - 60)  # paused, into the part with sound only
+    qtbot.wait(400)
+    assert ended == [1] and _picture(viewer) and not pb.playing()
+    pb.seek(500)
+    qtbot.waitUntil(lambda: 400_000 <= sink.videoFrame().startTime() <= 550_000, timeout=5000)
+
+
+def test_a_click_at_the_far_end_holds_still_first(qtbot):
+    from PySide6.QtCore import QPoint, Qt
+
+    from umc.gui.viewer.media import JumpSlider
+
+    s = JumpSlider(Qt.Orientation.Horizontal)
+    qtbot.addWidget(s)
+    s.setRange(0, 1000)
+    s.resize(300, 24)
+    s.show()
+    order = []
+    s.grabbed.connect(lambda: order.append("grabbed"))
+    s.sliderMoved.connect(lambda _v: order.append("moved"))
+    s.dropped.connect(lambda: order.append("dropped"))
+    qtbot.mouseClick(s, Qt.MouseButton.LeftButton, pos=QPoint(297, 12))
+    assert order == ["grabbed", "moved", "dropped"]
+
+
 def test_play_after_the_end_starts_over(qtbot, viewer, folder):
     for name in ("a.mp4", "tone.wav"):
         viewer.open_path(folder / name)
@@ -103,12 +144,12 @@ def test_play_after_the_end_starts_over(qtbot, viewer, folder):
 def test_dragging_to_the_end_and_back_goes_on_playing(qtbot, viewer, folder):
     pb = _open_playing(qtbot, viewer, folder / "a.mp4")
     slider = viewer.media.position
-    slider.setSliderDown(True)
+    slider.grabbed.emit()
     assert not pb.playing() and pb.active()
     viewer.media._seek(pb.player.duration())
     qtbot.wait(300)
     viewer.media._seek(400)
-    slider.setSliderDown(False)
+    slider.dropped.emit()
     assert pb.playing()
     qtbot.waitUntil(lambda: 400 < pb.player.position() < 1500, timeout=5000)
 
@@ -181,6 +222,11 @@ def test_a_paused_video_goes_on_where_it_was_left(qtbot, viewer, folder):
     viewer.open_path(folder / "a.mp4")
     assert viewer.media.playback is not pb
     qtbot.waitUntil(lambda: viewer.media.player.position() >= 1200, timeout=8000)
+    viewer.media.playback.player.pause()
+    for _ in range(2):  # flicked past before it had opened: the place is kept
+        viewer.open_path(folder / "img0.png")
+        viewer.open_path(folder / "a.mp4")
+    qtbot.waitUntil(lambda: viewer.media.player.position() >= 1200, timeout=8000)
     _to_end(qtbot, viewer.media.playback)
     viewer.open_path(folder / "img0.png")
     viewer.open_path(folder / "a.mp4")  # it had finished: from the start
@@ -219,6 +265,15 @@ def test_a_closed_viewer_opens_the_same_file_again(qtbot, viewer, folder):
     viewer.go_back = lambda: went_back.append(1)
     qtbot.mouseClick(viewer.canvas, Qt.MouseButton.BackButton)
     assert went_back
+
+
+def test_a_closed_viewer_stays_quiet(qtbot, viewer, folder):
+    viewer.open_path(folder / "img0.png")
+    viewer._refresh_timer.start()  # the folder just changed
+    (folder / "img0.png").unlink()
+    viewer.close()
+    qtbot.wait(500)
+    assert viewer.shown is None and viewer.media.playback is None
 
 
 def test_the_screen_stays_on_only_for_a_playing_video(qtbot, viewer, folder, monkeypatch):
@@ -365,10 +420,13 @@ def test_explorers_separate_starts_are_grouped(qtbot, folder, monkeypatch):
 
     c = launcher.AppController(listen=False)
     monkeypatch.setattr(launcher, "VIEW_GROUP_SECONDS", 60.0)
-    c.view(folder / "img0.png")
-    qtbot.addWidget(c.viewer)
     c.view(folder / "img1.png")
-    assert [p.name for p in c.viewer.items] == ["img0.png", "img1.png"]
+    qtbot.addWidget(c.viewer)
+    c.view(folder / "img0.png")
+    c.view(folder / "a.mp4")
+    assert [p.name for p in c.viewer.items] == ["img0.png", "img1.png", "a.mp4"]
+    assert c.viewer.shown.name == "img1.png"  # the first one opened stays
+    assert not c.viewer.history.can_back()
     monkeypatch.setattr(launcher, "VIEW_GROUP_SECONDS", 0.0)
     c.view(folder / "img1.png")
     assert c.viewer.location == folder

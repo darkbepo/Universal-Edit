@@ -119,12 +119,10 @@ class AppController(QObject):
             log.warning("viewer: none of these is a file: %s", paths)
             self.show_main()
             return
-        now = time.monotonic()
-        first = files[0]
-        if self._viewed and now - self._view_time < VIEW_GROUP_SECONDS:
+        more = bool(self._viewed) and time.monotonic() - self._view_time < VIEW_GROUP_SECONDS
+        if more:
             files = list(dict.fromkeys(self._viewed + files))
-            first = files[0]
-        self._viewed, self._view_time = files, now
+        self._viewed = files
         if self.viewer is None:
             from umc.gui.viewer.viewer_window import ViewerWindow
 
@@ -133,10 +131,11 @@ class AppController(QObject):
             self.viewer.edit_requested.connect(lambda p: self._move_to_main(p, "edit"))
             self.viewer.properties_requested.connect(lambda p: self._move_to_main(p, "properties"))
         if len(files) == 1:
-            self.viewer.open_path(first)
+            self.viewer.open_path(files[0])
         else:
-            self.viewer.open_together(files)
+            self.viewer.open_together(files, more)
         self._bring_forward(self.viewer)
+        self._view_time = time.monotonic()  # the first window can take a while to make
 
     # ------------------------------------------------------------ converter windows
     def free_main(self):

@@ -98,6 +98,8 @@ class VideoPreview(QWidget):
         self.slider = JumpSlider(Qt.Orientation.Horizontal)
         self.slider.setToolTip("Position: click or drag to jump")
         self.slider.sliderMoved.connect(self.seek)
+        self.slider.grabbed.connect(lambda: self.playback and self.playback.begin_scrub())
+        self.slider.dropped.connect(lambda: self.playback and self.playback.end_scrub())
         self.time = QLabel("0:00 / 0:00", objectName="Muted")
         self.close_button = QPushButton("Close video", objectName="Link")
         self.close_button.setToolTip("Take the video away (the subtitles stay)")
@@ -174,7 +176,7 @@ class VideoPreview(QWidget):
     def seek(self, ms: int) -> None:
         if self.playback is None:
             return
-        self.playback.player.setPosition(max(0, int(ms)))
+        self.playback.seek(int(ms))
         self._moved(max(0, int(ms)))
 
     def set_caption(self, texts: list[str], fmt: str) -> None:

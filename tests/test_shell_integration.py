@@ -427,9 +427,18 @@ class _FakeWindow:
 
         self.calls.append((what, os.environ.get("XDG_ACTIVATION_TOKEN")))
 
-    def showNormal(self) -> None:  # noqa: N802
+    def windowState(self):  # noqa: N802
+        from PySide6.QtCore import Qt
+
+        state = Qt.WindowState.WindowMaximized
+        return state | Qt.WindowState.WindowMinimized if self.minimized else state
+
+    def setWindowState(self, state) -> None:  # noqa: N802
+        from PySide6.QtCore import Qt
+
+        assert state == Qt.WindowState.WindowMaximized  # back as it was, not made smaller
         self.minimized = False
-        self._note("showNormal")
+        self._note("restore")
 
     def show(self) -> None:
         self._note("show")
@@ -451,7 +460,7 @@ def test_the_running_copy_raises_its_window_with_the_token(qtbot, monkeypatch):
     w = _FakeWindow(minimized=True)
     monkeypatch.setattr(c, "view", lambda _path: c._bring_forward(w))
     c._on_message({"view": "/x.png", "activation": {"XDG_ACTIVATION_TOKEN": "tok"}})
-    assert [name for name, _ in w.calls] == ["showNormal", "show", "raise", "activate"]
+    assert [name for name, _ in w.calls] == ["restore", "show", "raise", "activate"]
     assert {token for _, token in w.calls} == {"tok"}  # set while Qt shows / activates it
     assert "XDG_ACTIVATION_TOKEN" not in os.environ  # and gone again
     w.calls.clear()

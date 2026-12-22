@@ -407,12 +407,16 @@ class ViewerWindow(QMainWindow):
         else:
             self.navigate(path.parent, select=path)
 
-    def open_together(self, paths: list[Path]) -> None:
+    def open_together(self, paths: list[Path], more: bool = False) -> None:
         """Files opened in one go, maybe from different folders: the side list holds just
-        those; the first one is shown."""
+        those; the first of ``paths`` is shown. ``more``: these are the files of the last
+        call and some that arrived since, so the file shown stays."""
         files = tuple(dict.fromkeys(Path(p).resolve() for p in paths))
         together = browse.Together(files)
-        self.navigate(together, select=browse.list_location(together).files()[0])
+        select = self.shown if more and self.shown in files else files[0]
+        if more and self.history.current == self.location:
+            self.history.current = together  # not one Back step per file
+        self.navigate(together, select=select)
 
     def navigate(
         self, location: browse.Location, select: Path | None = None, record: bool = True
@@ -867,7 +871,7 @@ class ViewerWindow(QMainWindow):
 
     def _remember_position(self, playback: Playback) -> None:
         """Coming back to a song or video goes on where it was left (not from its end)."""
-        at = playback.player.position()
+        at = playback.place()
         if at >= RESUME_FROM_MS and not playback.at_end():
             self._positions[playback.path] = at
 
@@ -1432,7 +1436,9 @@ class ViewerWindow(QMainWindow):
         self.archive.shutdown()
         self.mini.stop()
         self._awake.set(False)
-        self._hide_timer.stop()
+        for timer in (self._hide_timer, self._refresh_timer, self._thumb_timer):
+            timer.stop()  # a late look at the folder would open its first file, unseen
+        self.location = None
         # this window may be shown again (it's kept): it must open the same file afresh then
         self._leave_inner()
         self._positions.clear()

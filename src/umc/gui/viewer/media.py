@@ -38,7 +38,7 @@ log = logging.getLogger(__name__)
 
 VOLUME_STEP = 5  # % per wheel notch
 SKIP_MS = 10_000  # the skip buttons
-END_REST_MS = 40  # a finished video rests this far before its end, so its last picture shows
+AT_END_MS = 40  # this close to the end counts as the end
 SPEEDS = (0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 2.0)
 
 
@@ -78,9 +78,20 @@ class WheelSteps:
 # --------------------------------------------------------------------------- a slider that jumps
 class JumpSlider(QSlider):
     """A slider that jumps straight to where it's clicked (and can be dragged on from there);
-    Qt's own only moves a page per click. Reports the jump through ``sliderMoved``."""
+    Qt's own only moves a page per click. Reports the jump through ``sliderMoved``; ``grabbed``
+    comes before it and ``dropped`` when the button is let go."""
+
+    grabbed = Signal()
+    dropped = Signal()
+
+    def mouseReleaseEvent(self, event) -> None:  # noqa: N802
+        super().mouseReleaseEvent(event)
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.dropped.emit()
 
     def mousePressEvent(self, event) -> None:  # noqa: N802
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.grabbed.emit()
         if event.button() == Qt.MouseButton.LeftButton and self.maximum() > self.minimum():
             value = self._value_at(event.position().toPoint())
             if value != self.value():
@@ -114,7 +125,9 @@ class Playback(QObject):
     """One song or video: its player, its sound output and (for songs) its waveform.
 
     At the end Qt stops the player and takes the picture away, and a stopped player shows
-    nothing when you jump. So a finished video is paused on its last picture instead."""
+    nothing when you jump. So the last picture is put back, and ``seek`` pauses a stopped video
+    first. (Resting it just before its end instead went round in circles: where the sound is
+    longer than the pictures, there is no picture to rest on and Qt reports the end again.)"""
 
     ended = Signal()  # played to its end (not while it repeats)
     failed = Signal(str)  # the file can't be played at all
@@ -133,6 +146,7 @@ class Playback(QObject):
         self._scrubbing = False
         self._scrub_plays = False  # it played before the slider was grabbed: goes on after
         self._sink = None
+        self._ran = False  # it was playing (so reaching the end means it finished)
         self._last_frame = None  # the newest picture, put back when Qt blanks it at the end
         self.player = QMediaPlayer(self)
         if hasattr(self.player, "setPitchCompensation"):  # Qt 6.10+: voices keep their pitch
@@ -145,6 +159,7 @@ class Playback(QObject):
         self.set_volume(volume)
         self.player.errorOccurred.connect(self._on_error)
         self.player.mediaStatusChanged.connect(self._on_status)
+        self.player.playbackStateChanged.connect(self._on_state)
         self.player.videoOutputChanged.connect(self._watch_sink)
         if self.audio is None and sound_only:
             self.player.positionChanged.connect(self._finish_silent_song)
@@ -175,7 +190,7 @@ class Playback(QObject):
 
     def at_end(self) -> bool:
         total = self.player.duration()
-        return total > 0 and self.player.position() >= total - END_REST_MS
+        return total > 0 and self.player.position() >= total - AT_END_MS
 
     def toggle(self) -> None:
         if self.playing():
@@ -190,7 +205,16 @@ class Playback(QObject):
         """Begin at ``ms`` once the file is open (call before ``load``)."""
         self._start_at = ms
 
+    def place(self) -> int:
+        """Where it is (ms) — also while the file is still opening to go on somewhere."""
+        return self._start_at or self.player.position()
+
     def seek(self, ms: int) -> None:
+        from PySide6.QtMultimedia import QMediaPlayer
+
+        stopped = self.player.playbackState() == QMediaPlayer.PlaybackState.StoppedState
+        if stopped and not self.sound_only and self.player.duration() > 0:
+            self.player.pause()  # a stopped player shows no picture
         self.player.setPosition(max(0, min(ms, self.player.duration())))
 
     def skip(self, ms: int) -> None:
@@ -221,7 +245,7 @@ class Playback(QObject):
         frame = self._sink.videoFrame() if self._sink is not None else None
         if frame is not None and frame.isValid() and frame.startTime() >= 0:
             start = frame.startTime() / 1000  # µs; the picture shown, not the clock's idea
-            if abs(start - here) <= 2 * length:
+            if self.at_end() or abs(start - here) <= 2 * length:
                 here = start
         # aim at the middle of the wanted picture: its start may be rounded either way
         self.seek(math.floor(here + (delta + 0.5) * length))
@@ -257,9 +281,9 @@ class Playback(QObject):
         # detaches it) made Qt's FFmpeg backend lock up in stop() with a sound device present.
         # Clearing the source ends playback just as well.
         self.player.mediaStatusChanged.disconnect(self._on_status)
+        self._last_frame = None
         self.player.setSource(QUrl())
         self.player.setVideoOutput(None)
-        self._last_frame = None
         self.deleteLater()
 
     # ------------------------------------------------------------ player events
@@ -271,12 +295,17 @@ class Playback(QObject):
             ms, self._start_at = self._start_at, 0
             self.seek(ms)
         elif status == state.EndOfMedia:
-            if not self.sound_only:
-                self.player.pause()
-                self.player.setPosition(max(0, self.player.duration() - END_REST_MS))
-            self.ended.emit()
+            ran, self._ran = self._ran, False
+            if ran:  # not when a paused video was only dragged there
+                self.ended.emit()
         elif status == state.InvalidMedia:
             self.failed.emit(self.error)
+
+    def _on_state(self, state) -> None:
+        from PySide6.QtMultimedia import QMediaPlayer
+
+        if state != QMediaPlayer.PlaybackState.StoppedState:
+            self._ran = state == QMediaPlayer.PlaybackState.PlayingState
 
     def _finish_silent_song(self, ms: int) -> None:
         """Without a sound device Qt never reports a song's end: it stays "playing" there."""
@@ -299,8 +328,8 @@ class Playback(QObject):
     def _on_frame(self, frame) -> None:
         if frame.isValid():
             self._last_frame = frame
-        elif self._last_frame is not None and self.at_end() and self._sink is not None:
-            self._sink.setVideoFrame(self._last_frame)  # no black flash before the last picture
+        elif self._last_frame is not None and self._sink is not None:
+            self._sink.setVideoFrame(self._last_frame)  # the pictures ended: keep the last one
 
     def _on_error(self, _error, message: str) -> None:
         self.error = message or "This file can't be played."
@@ -516,8 +545,8 @@ class MediaView(QWidget):
         self.position = JumpSlider(Qt.Orientation.Horizontal)
         self.position.setToolTip("Position: click or drag to jump")
         self.position.sliderMoved.connect(self._seek)
-        self.position.sliderPressed.connect(self._grab)
-        self.position.sliderReleased.connect(self._let_go)
+        self.position.grabbed.connect(self._grab)
+        self.position.dropped.connect(self._let_go)
         self.time = QLabel("0:00 / 0:00", objectName="Muted")
         self.volume = JumpSlider(Qt.Orientation.Horizontal)
         self.volume.setRange(0, 100)
@@ -791,8 +820,8 @@ class MiniPlayer(QFrame):
         self.position = JumpSlider(Qt.Orientation.Horizontal)
         self.position.setToolTip("Position: click or drag to jump")
         self.position.sliderMoved.connect(self._seek)
-        self.position.sliderPressed.connect(self._grab)
-        self.position.sliderReleased.connect(self._let_go)
+        self.position.grabbed.connect(self._grab)
+        self.position.dropped.connect(self._let_go)
         self.time = QLabel("0:00", objectName="Muted")
 
         top = QHBoxLayout()

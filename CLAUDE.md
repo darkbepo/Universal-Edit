@@ -1845,8 +1845,9 @@ Logs: `%LOCALAPPDATA%\UniversalEdit\umc.log` (Windows),
 
     8. ✅ Viewer round (owner, Dec 2026; spec `docs/specs/019-viewer-player-and-controls.md`).
        Qt stops a player at its end and blanks the picture, and a stopped player shows nothing
-       when you seek: `Playback._on_status` pauses a finished video `END_REST_MS` before its end
-       instead (`at_end()`, `ended`), and `_on_frame` puts the last frame back so nothing flashes.
+       when you seek: `Playback._on_frame` puts the last frame back whenever Qt blanks it, and
+       `Playback.seek` pauses a stopped video first (always seek through it). Don't "rest" a video
+       just before its end: where the sound outlasts the pictures that loops for ever.
        A dragged slider holds the player still (`begin_scrub` / `end_scrub`; buttons show
        `active()`). Without a sound device Qt never ends a song (`_finish_silent_song`).
        `step_frame` aims at the middle of the wanted frame (from the shown frame's `startTime`).
