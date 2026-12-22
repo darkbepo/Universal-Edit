@@ -7,16 +7,20 @@ from __future__ import annotations
 
 import logging
 import os
+import sys
 import time
 from pathlib import Path
 
-from PySide6.QtCore import QObject
+from PySide6.QtCore import QObject, Qt
 
 from umc.gui.single_instance import InstanceServer
 
 log = logging.getLogger(__name__)
 
 GROUP_SECONDS = 3.0  # right-clicked files arriving this close together share one window
+# Explorer starts one copy per selected file: files to view arriving this close together are shown
+# as one list. Linux file managers hand all of them to one start, so nothing is guessed there.
+VIEW_GROUP_SECONDS = 1.0 if sys.platform == "win32" else 0.0
 ACTIVATION_SECONDS = GROUP_SECONDS + 2  # how long a handed-over start's token may raise a window
 
 
@@ -25,6 +29,8 @@ class AppController(QObject):
         super().__init__()
         self.windows: list = []  # MainWindow (imported on first use: the viewer starts faster)
         self.viewer = None
+        self._viewed: list[Path] = []  # the files last opened in the viewer, and when
+        self._view_time = 0.0
         self._convert_window = None  # where right-clicked files went last, and when
         self._convert_time = 0.0
         self.quick = None  # the Quick Convert window (one, reused)
@@ -51,6 +57,8 @@ class AppController(QObject):
     def _dispatch(self, msg: dict) -> None:
         if isinstance(msg.get("view"), str):
             self.view(msg["view"])
+        elif isinstance(msg.get("view"), list):
+            self.view_files([p for p in msg["view"] if isinstance(p, str)])
         elif isinstance(msg.get("convert"), list):
             self.convert([p for p in msg["convert"] if isinstance(p, str)])
         elif isinstance(msg.get("quick"), dict):
@@ -102,11 +110,21 @@ class AppController(QObject):
 
     # ------------------------------------------------------------ viewer
     def view(self, path: str | Path) -> None:
-        path = Path(path)
-        if not path.is_file():
-            log.warning("viewer: %s is not a file", path)
+        self.view_files([path])
+
+    def view_files(self, paths: list[str | Path]) -> None:
+        """One file: shown with its folder. Several: shown together, whatever their folders."""
+        files = list(dict.fromkeys(Path(p) for p in paths if Path(p).is_file()))
+        if not files:
+            log.warning("viewer: none of these is a file: %s", paths)
             self.show_main()
             return
+        now = time.monotonic()
+        first = files[0]
+        if self._viewed and now - self._view_time < VIEW_GROUP_SECONDS:
+            files = list(dict.fromkeys(self._viewed + files))
+            first = files[0]
+        self._viewed, self._view_time = files, now
         if self.viewer is None:
             from umc.gui.viewer.viewer_window import ViewerWindow
 
@@ -114,7 +132,10 @@ class AppController(QObject):
             self.viewer.convert_requested.connect(lambda p: self._move_to_main(p, "convert"))
             self.viewer.edit_requested.connect(lambda p: self._move_to_main(p, "edit"))
             self.viewer.properties_requested.connect(lambda p: self._move_to_main(p, "properties"))
-        self.viewer.open_path(path)
+        if len(files) == 1:
+            self.viewer.open_path(first)
+        else:
+            self.viewer.open_together(files)
         self._bring_forward(self.viewer)
 
     # ------------------------------------------------------------ converter windows
@@ -172,8 +193,8 @@ class AppController(QObject):
         if token:
             os.environ["XDG_ACTIVATION_TOKEN"] = token
         try:
-            if w.isMinimized():
-                w.showNormal()
+            if w.isMinimized():  # back as it was: maximised stays maximised
+                w.setWindowState(w.windowState() & ~Qt.WindowState.WindowMinimized)
             w.show()
             w.raise_()
             w.activateWindow()

@@ -157,9 +157,8 @@ def main(argv: list[str] | None = None) -> int:
         setup_logging()
         return run_cli(args)
 
-    view_path = None
-    if args[:1] == ["--view"]:  # "Open with → Universal Edit" runs this
-        view_path = str(Path(args[1]).resolve()) if len(args) > 1 else None
+    # "Open with → Universal Edit" runs this (Linux: once, with every file selected)
+    view_paths = [str(Path(a).resolve()) for a in args[1:]] if args[:1] == ["--view"] else []
     # Right-click "Quick Convert → Open in Universal Edit…" (one start per selected file)
     convert_paths = [str(Path(a).resolve()) for a in args[1:]] if args[:1] == ["--convert"] else []
     # Right-click "Quick Convert → <format>": --quick-convert <target id> FILE…
@@ -206,15 +205,15 @@ def main(argv: list[str] | None = None) -> int:
     app.aboutToQuit.connect(release_clipboard)  # else a copied picture crashes the exit
 
     lock = None
-    if view_path is not None or convert_paths or quick is not None or choose:
+    if view_paths or convert_paths or quick is not None or choose:
         from umc.gui.single_instance import claim
 
         if quick is not None:
             message = {"quick": quick}
         elif choose:
             message = {"choose": choose}
-        elif view_path is not None:
-            message = {"view": view_path}
+        elif view_paths:
+            message = {"view": view_paths if len(view_paths) > 1 else view_paths[0]}
         else:
             message = {"convert": convert_paths}
         handed_over, lock = claim(message)
@@ -240,8 +239,8 @@ def main(argv: list[str] | None = None) -> int:
         controller.quick_convert(quick["target"], quick["paths"])
     elif choose:
         controller.quick_choose(choose)
-    elif view_path is not None:
-        controller.view(view_path)
+    elif view_paths:
+        controller.view_files(view_paths)
     elif convert_paths:
         controller.convert(convert_paths)
     else:

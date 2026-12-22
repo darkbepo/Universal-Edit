@@ -227,7 +227,7 @@ def desktop_entry(table: dict[str, list[str]] | None = None) -> str:
             "Name=Universal Edit",
             "GenericName=File converter and editor",
             "Comment=Convert, view and edit documents, pictures, video, audio and more",
-            f"Exec={APP_ID} --view %f",
+            f"Exec={APP_ID} --view %F",
             f"Icon={APP_ID}",
             "Terminal=false",
             # the launcher hands us an activation token: a start that passes its file to the

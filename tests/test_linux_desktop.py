@@ -23,7 +23,7 @@ def _types(entry: configparser.SectionProxy) -> list[str]:
 
 def test_main_entry_opens_files_in_the_viewer():
     e = _parse(linux_desktop.desktop_entry())
-    assert e["Exec"] == "universal-edit --view %f"
+    assert e["Exec"] == "universal-edit --view %F"
     assert e["Icon"] == "universal-edit" and e["Type"] == "Application"
     types = _types(e)
     for mime in ("application/pdf", "image/png", "video/mp4", "model/obj", "video/mp2t"):

@@ -1,8 +1,9 @@
 """Browsing folders in the viewer (no Qt): what a folder holds, grouped by kind of file, the
 Back / Forward history, Up, and what the address line understands.
 
-A *location* is a folder (``Path``) or ``COMPUTER`` — on Windows the list of drives that Up
-reaches from a drive's root (``C:\\``). On Linux / macOS Up stops at ``/``."""
+A *location* is a folder (``Path``), ``COMPUTER`` — on Windows the list of drives that Up
+reaches from a drive's root (``C:\\``); on Linux / macOS Up stops at ``/`` — or ``Together``:
+files opened in one go, which may come from different folders."""
 
 from __future__ import annotations
 
@@ -22,8 +23,18 @@ class _Computer:
         return "COMPUTER"
 
 
+@dataclass(frozen=True)
+class Together:
+    """Several files opened at once: the side list holds just those."""
+
+    files: tuple[Path, ...]
+
+    def folders(self) -> list[Path]:
+        return list(dict.fromkeys(p.parent for p in self.files))
+
+
 COMPUTER = _Computer()
-Location = Path | _Computer
+Location = Path | _Computer | Together
 COMPUTER_NAME = "This PC"
 
 
@@ -45,6 +56,7 @@ CATEGORIES: tuple[Category, ...] = (
     Category("models", "3D models", "cube"),
     Category("text", "Text & code", "code"),
     Category("archives", "Archives", "archive"),
+    Category("other", "Other", "file"),  # only files opened on purpose
 )
 _CATEGORY_OF_KIND = {
     vf.IMAGE: "pictures",
@@ -101,6 +113,12 @@ def list_location(location: Location) -> Listing:
     if location is COMPUTER:
         listing.folders = drives()
         return listing
+    if isinstance(location, Together):
+        for p in location.files:
+            if p.is_file():
+                listing.groups.setdefault(category_of(p) or "other", []).append(p)
+        _sort(listing)
+        return listing
     try:
         entries = list(Path(location).iterdir())
     except OSError:
@@ -119,17 +137,21 @@ def list_location(location: Location) -> Listing:
         cat = category_of(p)
         if cat is not None:
             listing.groups.setdefault(cat, []).append(p)
+    _sort(listing)
+    return listing
+
+
+def _sort(listing: Listing) -> None:
     listing.folders.sort(key=lambda p: vf.natural_key(p.name))
     for paths in listing.groups.values():
         paths.sort(key=lambda p: vf.natural_key(p.name))
-    return listing
 
 
 def parent_of(location: Location) -> Location | None:
     """Where Up goes: the parent folder; a Windows drive root → the drive list; else None."""
-    if location is COMPUTER:
+    if not isinstance(location, Path):
         return None
-    path = Path(location)
+    path = location
     if path.parent != path:
         return path.parent
     return COMPUTER if sys.platform == "win32" else None
@@ -137,6 +159,8 @@ def parent_of(location: Location) -> Location | None:
 
 def display(location: Location) -> str:
     """What the address line shows."""
+    if isinstance(location, Together):
+        return f"{len(location.files)} files opened together"
     return COMPUTER_NAME if location is COMPUTER else str(location)
 
 
@@ -154,9 +178,9 @@ def resolve_address(text: str, current: Location) -> tuple[Location, Path | None
     expanded = os.path.expandvars(os.path.expanduser(text))
     path = Path(expanded)
     if not path.is_absolute():
-        if current is COMPUTER:
+        if not isinstance(current, Path):
             return None
-        path = Path(current) / path
+        path = current / path
     try:
         path = path.resolve()
         if path.is_dir():

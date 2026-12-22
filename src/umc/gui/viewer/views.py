@@ -6,11 +6,13 @@ import logging
 from pathlib import Path
 
 from PySide6.QtCore import QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QFont, QImage, QImageReader, QMovie, QPainter, QPixmap
+from PySide6.QtGui import QColor, QFont, QImage, QImageReader, QMovie, QPainter, QPixmap, QTransform
 from PySide6.QtWidgets import (
     QFrame,
+    QHBoxLayout,
     QLabel,
     QPlainTextEdit,
+    QPushButton,
     QScrollArea,
     QVBoxLayout,
     QWidget,
@@ -53,36 +55,67 @@ class ImageCanvas(QWidget):
     double-click switches between "fit" and 100 %."""
 
     zoom_changed = Signal(float)
+    picture_changed = Signal()  # another picture, or its GIF was paused / started
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setObjectName("ViewerCanvas")
         self.image: QImage | None = None
         self.movie: QMovie | None = None
+        self.turns = 0  # quarter turns clockwise, for looking only (the file isn't changed)
         self.fit = True
         self.zoom = 1.0
         self.center = QPointF(0, 0)  # image point shown in the middle of the widget
         self._drag: QPointF | None = None
-        self.setMouseTracking(False)
+        self.setMouseTracking(True)  # full screen shows the controls when the mouse moves
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
 
     def clear(self) -> None:
         self._stop_movie()
         self.image = None
+        self.turns = 0
         self.update()
+        self.picture_changed.emit()
+
+    def hold(self) -> None:
+        """Keep showing this picture, standing still, while the next one loads."""
+        self._stop_movie()
 
     def set_image(self, image: QImage) -> None:
         self._stop_movie()
+        self.turns = 0
         self.image = image
         self.fit_to_window()
+        self.picture_changed.emit()
 
     def set_movie(self, path: Path) -> None:
         """Animated GIF / WebP / APNG: plays in a loop."""
         self._stop_movie()
+        self.turns = 0
         self.movie = QMovie(str(path))
         self.movie.frameChanged.connect(self._on_frame)
         self.movie.start()
         self.image = self.movie.currentImage()
+        self.fit_to_window()
+        self.picture_changed.emit()
+
+    def moving(self) -> bool:
+        return self.movie is not None and self.movie.state() == QMovie.MovieState.Running
+
+    def toggle_movie(self) -> None:
+        """Pause an animated picture, or let it go on."""
+        if self.movie is not None:
+            if self.movie.state() == QMovie.MovieState.NotRunning:
+                self.movie.start()  # it only plays a few times and had finished
+            else:
+                self.movie.setPaused(self.moving())
+            self.picture_changed.emit()
+
+    def rotate(self, quarter_turns: int) -> None:
+        if self.image is None or self.image.isNull():
+            return
+        self.turns = (self.turns + quarter_turns) % 4
+        self.image = self.image.transformed(QTransform().rotate(90 * quarter_turns))
         self.fit_to_window()
 
     def _stop_movie(self) -> None:
@@ -93,7 +126,10 @@ class ImageCanvas(QWidget):
 
     def _on_frame(self, _n: int) -> None:
         if self.movie is not None:
-            self.image = self.movie.currentImage()
+            image = self.movie.currentImage()
+            if self.turns:
+                image = image.transformed(QTransform().rotate(90 * self.turns))
+            self.image = image
             self.update()
 
     # ------------------------------------------------------------ zoom
@@ -125,8 +161,24 @@ class ImageCanvas(QWidget):
         after = self.to_image(anchor)
         self.center += before - after
         self.fit = False
+        self._keep_in_view()
         self.zoom_changed.emit(self.zoom)
         self.update()
+
+    def _keep_in_view(self) -> None:
+        """A picture smaller than the window stays in its middle; a bigger one always fills
+        it, so it can't be dragged out of sight."""
+        if self.image is None:
+            return
+
+        def clamp(at: float, size: int, room: int) -> float:
+            half = room / 2 / self.zoom
+            return size / 2 if size <= 2 * half else max(half, min(size - half, at))
+
+        self.center = QPointF(
+            clamp(self.center.x(), self.image.width(), self.width()),
+            clamp(self.center.y(), self.image.height(), self.height()),
+        )
 
     def to_image(self, p: QPointF) -> QPointF:
         mid = QPointF(self.width() / 2, self.height() / 2)
@@ -143,6 +195,8 @@ class ImageCanvas(QWidget):
     def resizeEvent(self, event) -> None:  # noqa: N802
         if self.fit:
             self._apply_fit()
+        else:
+            self._keep_in_view()
         super().resizeEvent(event)
 
     def paintEvent(self, _event) -> None:  # noqa: N802
@@ -180,6 +234,7 @@ class ImageCanvas(QWidget):
             delta = event.position() - self._drag
             self._drag = event.position()
             self.center -= delta / self.zoom
+            self._keep_in_view()
             self.update()
 
     def mouseReleaseEvent(self, _event) -> None:  # noqa: N802
@@ -193,7 +248,83 @@ class ImageCanvas(QWidget):
             self.fit_to_window()
 
 
-# --------------------------------------------------------------------------- video and music
+class PictureBar(QFrame):
+    """The buttons under a picture: zoom, fit, 100 %, turn (for looking only), pause a GIF."""
+
+    full_screen_asked = Signal()
+
+    def __init__(self, canvas: ImageCanvas, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setObjectName("ViewerControls")
+        self.canvas = canvas
+        self.out_button = self._button("Zoom out (−)", lambda: self.zoom_by(-1))
+        self.level = QLabel(objectName="Muted", alignment=Qt.AlignmentFlag.AlignCenter)
+        self.level.setFixedWidth(self.level.fontMetrics().horizontalAdvance("3200 %") + 6)
+        self.in_button = self._button("Zoom in (+)", lambda: self.zoom_by(1))
+        self.fit_button = self._button("Fit in the window (0)", canvas.fit_to_window)
+        self.fit_button.setText("Fit")
+        self.full_size_button = self._button("Actual size (1)", lambda: canvas.set_zoom(1.0))
+        self.full_size_button.setText("1:1")
+        self.left_button = self._button(
+            "Turn left (Shift+R). The file isn't changed", lambda: canvas.rotate(-1)
+        )
+        self.right_button = self._button(
+            "Turn right (R). The file isn't changed", lambda: canvas.rotate(1)
+        )
+        self.movie_button = self._button("", canvas.toggle_movie)
+        self.full_button = self._button("Full screen (F)", self.full_screen_asked)
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(12, 6, 12, 6)
+        lay.setSpacing(4)
+        for w in (self.out_button, self.level, self.in_button, self.fit_button):
+            lay.addWidget(w)
+        for w in (self.full_size_button, self.left_button, self.right_button, self.movie_button):
+            lay.addWidget(w)
+        lay.addStretch(1)
+        lay.addWidget(self.full_button)
+        canvas.zoom_changed.connect(self._show_zoom)
+        canvas.picture_changed.connect(self._update_movie)
+        theme.notifier().changed.connect(self.retint)
+        self.retint()
+
+    def _button(self, tip: str, slot) -> QPushButton:
+        button = QPushButton(objectName="ViewerControl")
+        button.setCursor(Qt.CursorShape.PointingHandCursor)
+        button.setIconSize(QSize(18, 18))
+        button.setToolTip(tip)
+        button.clicked.connect(slot)
+        return button
+
+    def zoom_by(self, steps: int) -> None:
+        self.canvas.set_zoom(self.canvas.zoom * 1.25**steps)
+
+    def _show_zoom(self, zoom: float) -> None:
+        self.level.setText(f"{round(zoom * 100)} %")
+
+    def _update_movie(self) -> None:
+        moving = self.canvas.moving()
+        self.movie_button.setVisible(self.canvas.movie is not None)
+        name = "player-pause" if moving else "player-play"
+        self.movie_button.setIcon(icons.icon(name, theme.palette()["text"], 18))
+        self.movie_button.setToolTip("Pause (P)" if moving else "Play (P)")
+
+    def set_full_screen(self, on: bool) -> None:
+        name = "minimize" if on else "maximize"
+        self.full_button.setIcon(icons.icon(name, theme.palette()["text"], 18))
+        self.full_button.setToolTip("Leave full screen (F or Esc)" if on else "Full screen (F)")
+
+    def retint(self) -> None:
+        for button, name in (
+            (self.out_button, "zoom-out"),
+            (self.in_button, "zoom-in"),
+            (self.left_button, "rotate"),
+            (self.right_button, "rotate-clockwise"),
+        ):
+            button.setIcon(icons.icon(name, theme.palette()["text"], 18))
+        self.set_full_screen(self.window().isFullScreen())
+        self._update_movie()
+
+
 # --------------------------------------------------------------------------- pages
 class PagesView(QScrollArea):
     """Pages under each other, drawn as they scroll into view (``request_page`` asks the window
@@ -248,6 +379,14 @@ class PagesView(QScrollArea):
         if self.labels:
             self._layout_pages()
             self._timer.start()
+
+    def scroll_pages(self, key: str) -> None:
+        """Page Down / Up move a screenful (a little of the old one stays), Home / End jump."""
+        bar = self.verticalScrollBar()
+        screen = max(40, self.viewport().height() - 40)
+        targets = {"home": bar.minimum(), "end": bar.maximum()}
+        targets |= {"down": bar.value() + screen, "up": bar.value() - screen}
+        bar.setValue(targets[key])
 
     def visible_pages(self) -> list[int]:
         top = self.verticalScrollBar().value()

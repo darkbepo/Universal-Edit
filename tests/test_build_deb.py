@@ -37,7 +37,7 @@ def test_stage_lays_out_the_package(tmp_path, build_deb):
     link = root / "usr" / "bin" / "universal-edit"
     assert link.is_symlink() and str(link.readlink()) == "/opt/universal-edit/UniversalEdit"
     apps = root / "usr" / "share" / "applications"
-    assert "Exec=universal-edit --view %f" in (apps / "universal-edit.desktop").read_text()
+    assert "Exec=universal-edit --view %F" in (apps / "universal-edit.desktop").read_text()
     assert "--convert %F" in (apps / "universal-edit_convert.desktop").read_text()
     # the viewer's entry sorts first: with no default set, a double-click opens the first one
     assert sorted(p.name for p in apps.iterdir())[0] == "universal-edit.desktop"

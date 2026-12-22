@@ -5,8 +5,9 @@ folder's files by kind (folds remembered) with its sub-folders on top; Back / Fo
 an address line browse to other folders, and the list follows files appearing or going away.
 ← / → (or Page Up / Down) go through the files of the open groups; Home / End jump to the
 first / last; Alt+← / Alt+→ / Alt+↑ (and the mouse's side buttons) are Back / Forward / Up;
-F11 is full screen. A song or video left while playing goes on in the mini player under the
-list."""
+F11 is full screen: only the file, its controls come back when the mouse moves. PDF pages
+scroll with Page Up / Down, Home, End and Space. A song or video left while playing goes on in
+the mini player under the list."""
 
 from __future__ import annotations
 
@@ -15,6 +16,7 @@ import logging
 import shutil
 import tempfile
 import threading
+from collections import Counter
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, QFileSystemWatcher, QSettings, QSize, Qt, QTimer, Signal
@@ -39,12 +41,14 @@ from umc.core.detect import DetectedFile, detect
 from umc.gui import branding, icons, theme
 from umc.gui.plain_text import raw_text
 from umc.gui.viewer.archive_view import ArchiveView
-from umc.gui.viewer.media import MediaView, MiniPlayer, Playback, clock
+from umc.gui.viewer.keep_awake import KeepAwake
+from umc.gui.viewer.media import SKIP_MS, MediaView, MiniPlayer, Playback, clock
 from umc.gui.viewer.tasks import TaskRunner
 from umc.gui.viewer.views import (
     ImageCanvas,
     InfoView,
     PagesView,
+    PictureBar,
     TextView,
     is_animated,
     load_image,
@@ -74,6 +78,10 @@ TITLE_ROLE = Qt.ItemDataRole.UserRole + 3  # group items: "Pictures  ·  12"
 FOLDED_KEY = "viewer/folded"
 VOLUME_KEY = "viewer/volume"
 REFRESH_MS = 300  # wait after a change in the folder before listing it again
+OPENING_MS = 250  # a picture slower than this gets an "Opening…" page meanwhile
+HIDE_MS = 2500  # full screen: the controls go after the mouse rested this long
+RESUME_FROM_MS = 1000  # a file left before this starts over
+SKIP_KEY_MS = 5000  # Shift+← / →
 
 
 def fmt_size(n: int) -> str:
@@ -110,6 +118,13 @@ def _settings() -> QSettings:
     return QSettings()
 
 
+def _saved_volume() -> int:
+    try:
+        return max(0, min(100, int(_settings().value(VOLUME_KEY, 80))))
+    except (TypeError, ValueError):
+        return 80
+
+
 class ViewerWindow(QMainWindow):
     convert_requested = Signal(object)  # Path
     edit_requested = Signal(object)  # Path
@@ -140,13 +155,18 @@ class ViewerWindow(QMainWindow):
         self._thumb_icons: dict[Path, QIcon] = {}
         self._file_items: dict[Path, QTreeWidgetItem] = {}
         self._folded: set[str] = set(_settings().value(FOLDED_KEY, [], list) or [])
-        self._volume = int(_settings().value(VOLUME_KEY, 80) or 80)
+        self._volume = _saved_volume()
+        self._muted = False
+        self._positions: dict[Path, int] = {}  # where songs and videos were left (ms)
+        self._awake = KeepAwake()
+        self._mouse_at = None  # where the mouse last was in full screen
 
         root = QWidget(objectName="Root")
         outer = QVBoxLayout(root)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
-        outer.addWidget(self._build_nav_bar())
+        self.nav_bar = self._build_nav_bar()
+        outer.addWidget(self.nav_bar)
 
         body = QHBoxLayout()
         body.setContentsMargins(0, 0, 0, 0)
@@ -158,6 +178,8 @@ class ViewerWindow(QMainWindow):
         self.media.toggled.connect(self._toggle_playback)
         self.media.volume_changed.connect(self._set_volume)
         self.media.duration_changed.connect(self._on_duration)
+        self.media.mute_toggled.connect(self.toggle_mute)
+        self.media.full_screen_asked.connect(self.toggle_full_screen)
         self.pages = PagesView()
         self.pages.request_page.connect(self._render_page)
         self.text = TextView()
@@ -191,9 +213,12 @@ class ViewerWindow(QMainWindow):
         self.inner_bar.hide()
         stage_lay.addWidget(self.inner_bar)
         stage_lay.addWidget(self.stack, 1)
+        self.picture_bar = PictureBar(self.canvas)
+        self.picture_bar.full_screen_asked.connect(self.toggle_full_screen)
+        stage_lay.addWidget(self.picture_bar)
         body.addWidget(stage, 1)
 
-        side = QFrame(objectName="ViewerSide")
+        self.side = side = QFrame(objectName="ViewerSide")
         side.setFixedWidth(SIDE_WIDTH)
         sl = QVBoxLayout(side)
         sl.setContentsMargins(0, 0, 0, 0)
@@ -213,11 +238,13 @@ class ViewerWindow(QMainWindow):
         sl.addWidget(self.list, 1)
         self.mini = MiniPlayer()
         self.mini.reopen.connect(self._reopen_from_mini)
+        self.mini.stopping.connect(self._remember_position)
+        self.mini.closed.connect(self._update_awake)
         sl.addWidget(self.mini)
         body.addWidget(side)
         outer.addLayout(body, 1)
 
-        bar = QFrame(objectName="BottomBar")
+        self.bottom_bar = bar = QFrame(objectName="BottomBar")
         bl = QHBoxLayout(bar)
         bl.setContentsMargins(22, 10, 22, 10)
         bl.setSpacing(12)
@@ -265,11 +292,17 @@ class ViewerWindow(QMainWindow):
         self.watcher.directoryChanged.connect(lambda _p: self._refresh_timer.start())
         self._refresh_timer = QTimer(self, singleShot=True, interval=REFRESH_MS)
         self._refresh_timer.timeout.connect(self.refresh)
+        self._opening_timer = QTimer(self, singleShot=True, interval=OPENING_MS)
+        self._opening_timer.timeout.connect(lambda: self._show_info("photo", "Opening…"))
+        self._hide_timer = QTimer(self, singleShot=True, interval=HIDE_MS)
+        self._hide_timer.timeout.connect(self._hide_controls)
         keys = (
-            (("Right", "PgDown"), lambda: self.step(1)),
-            (("Left", "PgUp"), lambda: self.step(-1)),
-            (("Home",), self.first),
-            (("End",), self.last),
+            (("Right",), lambda: self.step(1)),
+            (("Left",), lambda: self.step(-1)),
+            (("PgDown",), lambda: self._page("down", lambda: self.step(1))),
+            (("PgUp",), lambda: self._page("up", lambda: self.step(-1))),
+            (("Home",), lambda: self._page("home", self.first)),
+            (("End",), lambda: self._page("end", self.last)),
             (("Alt+Left", "Back"), self.go_back),
             (("Alt+Right", "Forward"), self.go_forward),
             (("Alt+Up", "Backspace"), self.go_up),
@@ -279,12 +312,49 @@ class ViewerWindow(QMainWindow):
             (("Space",), self._space),
             (("Ctrl+S",), self.save_text),
         )
-        for seqs, fn in keys:
-            for seq in seqs:
-                QShortcut(QKeySequence(seq), self, fn).setContext(Qt.ShortcutContext.WindowShortcut)
-        QApplication.instance().installEventFilter(self)  # the mouse's back / forward buttons
+        media, canvas = self.media, self.canvas
+        media_keys = (
+            (("J",), lambda: media.skip(-SKIP_MS)),
+            (("L",), lambda: media.skip(SKIP_MS)),
+            (("Shift+Left",), lambda: media.skip(-SKIP_KEY_MS)),
+            (("Shift+Right",), lambda: media.skip(SKIP_KEY_MS)),
+            ((",",), lambda: media.step_frame(-1)),
+            ((".",), lambda: media.step_frame(1)),
+            (("+", "="), lambda: media.step_speed(1)),
+            (("-",), lambda: media.step_speed(-1)),
+            (("R",), media.toggle_loop),
+            (("M",), self.toggle_mute),
+            (("F",), self.toggle_full_screen),
+        )
+        picture_keys = (
+            (("+", "="), lambda: self.picture_bar.zoom_by(1)),
+            (("-",), lambda: self.picture_bar.zoom_by(-1)),
+            (("0",), canvas.fit_to_window),
+            (("1",), lambda: canvas.set_zoom(1.0)),
+            (("R",), lambda: canvas.rotate(1)),
+            (("Shift+R",), lambda: canvas.rotate(-1)),
+            (("P",), canvas.toggle_movie),
+            (("F",), self.toggle_full_screen),
+        )
+        self._add_shortcuts(keys)
+        # the same letters do other things for each kind of file: only one set is on at a time
+        self._own_shortcuts = {
+            media: self._add_shortcuts(media_keys),
+            canvas: self._add_shortcuts(picture_keys),
+        }
+        self.stack.currentChanged.connect(self._stage_changed)
+        self._stage_changed()
         theme.notifier().changed.connect(self._retint)
         self._retint()
+
+    def _add_shortcuts(self, keys) -> list[QShortcut]:
+        made = []
+        for seqs, fn in keys:
+            for seq in seqs:
+                shortcut = QShortcut(QKeySequence(seq), self, fn)
+                shortcut.setContext(Qt.ShortcutContext.WindowShortcut)
+                made.append(shortcut)
+        return made
 
     def _build_nav_bar(self) -> QFrame:
         bar = QFrame(objectName="ViewerNav")
@@ -337,6 +407,13 @@ class ViewerWindow(QMainWindow):
         else:
             self.navigate(path.parent, select=path)
 
+    def open_together(self, paths: list[Path]) -> None:
+        """Files opened in one go, maybe from different folders: the side list holds just
+        those; the first one is shown."""
+        files = tuple(dict.fromkeys(Path(p).resolve() for p in paths))
+        together = browse.Together(files)
+        self.navigate(together, select=browse.list_location(together).files()[0])
+
     def navigate(
         self, location: browse.Location, select: Path | None = None, record: bool = True
     ) -> None:
@@ -363,7 +440,9 @@ class ViewerWindow(QMainWindow):
         old = self.watcher.directories()
         if old:
             self.watcher.removePaths(old)
-        if isinstance(location, Path):
+        if isinstance(location, browse.Together):
+            self.watcher.addPaths([str(p) for p in location.folders()])
+        elif isinstance(location, Path):
             self.watcher.addPath(str(location))
 
     def refresh(self) -> None:
@@ -386,9 +465,12 @@ class ViewerWindow(QMainWindow):
             return
         old_items = self.items
         current = self.shown
+        top = self.list.itemAt(4, 4)  # the row at the top stays there
+        top_key = self._item_key(top) if top is not None else None
         self._fill(listing)
         if current is not None and current in self._file_items:
-            self._select(current, show=False)
+            self._select(current, show=False, scroll=False)
+            self._scroll_to_key(top_key)
         elif self.items:
             # the file shown went away: the one now at its place (or the last)
             index = old_items.index(current) if current in old_items else 0
@@ -399,13 +481,27 @@ class ViewerWindow(QMainWindow):
         self._update_details()
         self._thumb_timer.start()
 
+    @staticmethod
+    def _item_key(item: QTreeWidgetItem) -> tuple:
+        return item.data(0, KIND_ROLE), item.data(0, GROUP_ROLE), item.data(0, PATH_ROLE)
+
+    def _scroll_to_key(self, key: tuple | None) -> None:
+        for i in range(self.list.topLevelItemCount()):
+            group = self.list.topLevelItem(i)
+            for item in [group, *(group.child(j) for j in range(group.childCount()))]:
+                if self._item_key(item) == key:
+                    self.list.scrollToItem(item, QTreeWidget.ScrollHint.PositionAtTop)
+                    return
+
     def _fill(self, listing: browse.Listing) -> None:
         self.listing = listing
         self.items = listing.files()
         self.tasks.cancel_group("thumb")
         self._thumbs_requested.clear()
-        self._thumb_icons = {p: ic for p, ic in self._thumb_icons.items() if p in set(self.items)}
+        here = set(self.items)
+        self._thumb_icons = {p: ic for p, ic in self._thumb_icons.items() if p in here}
         self._file_items = {}
+        names = Counter(p.name for p in self.items)
         self.list.blockSignals(True)
         self.list.clear()
         pal = theme.palette()
@@ -424,7 +520,11 @@ class ViewerWindow(QMainWindow):
                     item.setSizeHint(0, QSize(0, 34))
             else:
                 for path in listing.groups[cat.id]:
-                    self._add_file_item(group, path)
+                    item = self._add_file_item(group, path)
+                    if isinstance(listing.location, browse.Together):
+                        item.setToolTip(0, str(path))
+                        if names[path.name] > 1:  # which of the two is it?
+                            item.setText(0, f"{path.name}  ({path.parent.name})")
         self.list.blockSignals(False)
         self.address.setText(browse.display(listing.location))
         title = browse.display(listing.location)
@@ -451,7 +551,7 @@ class ViewerWindow(QMainWindow):
         _mark_fold(group)
         return group
 
-    def _add_file_item(self, group: QTreeWidgetItem, path: Path) -> None:
+    def _add_file_item(self, group: QTreeWidgetItem, path: Path) -> QTreeWidgetItem:
         pal = theme.palette()
         item = QTreeWidgetItem(group, [path.name])
         item.setData(0, PATH_ROLE, str(path))
@@ -463,8 +563,7 @@ class ViewerWindow(QMainWindow):
         item.setIcon(0, icon)
         item.setSizeHint(0, QSize(0, THUMB + 10))
         self._file_items[path] = item
-        if path not in self.items:
-            self.items.append(path)
+        return item
 
     def _show_nothing(self) -> None:
         self._stop_current()
@@ -523,7 +622,7 @@ class ViewerWindow(QMainWindow):
         shown = [p for p in self.items if p not in skip]
         return shown[0] if shown else (self.items[0] if self.items else None)
 
-    def _select(self, path: Path, show: bool = True) -> None:
+    def _select(self, path: Path, show: bool = True, scroll: bool = True) -> None:
         item = self._file_items.get(path)
         if item is None:
             return
@@ -533,7 +632,8 @@ class ViewerWindow(QMainWindow):
         self.list.blockSignals(True)
         self.list.setCurrentItem(item)
         self.list.blockSignals(False)
-        self.list.scrollToItem(item)
+        if scroll:
+            self.list.scrollToItem(item)
         if show and self.shown != path:
             self.show_file(path)
 
@@ -656,7 +756,22 @@ class ViewerWindow(QMainWindow):
             if event.button() == Qt.MouseButton.ForwardButton:
                 self.go_forward()
                 return True
+        elif (
+            event.type() == QEvent.Type.MouseMove
+            and self.isFullScreen()
+            and isinstance(obj, QWidget)
+            and obj.window() is self
+        ):
+            at = event.globalPosition()
+            # hiding the controls can send a "move" without one: only real ones count
+            if self._mouse_at is None or (at - self._mouse_at).manhattanLength() > 2:
+                self._mouse_at = at
+                self._wake_controls()
         return False
+
+    def showEvent(self, event) -> None:  # noqa: N802
+        QApplication.instance().installEventFilter(self)  # the mouse's back / forward buttons
+        super().showEvent(event)
 
     # ------------------------------------------------------------ showing one file
     def show_file(self, path: Path) -> None:
@@ -664,12 +779,13 @@ class ViewerWindow(QMainWindow):
             if self.shown is not None:  # stay: the side list goes back to the edited file
                 self._select(self.shown, show=False)
             return
-        self._stop_current()
-        self._leave_inner()
         f = detect(path)
+        kind = vf.view_kind(f) if f is not None else vf.OTHER
+        self._stop_current(keep_picture=kind == vf.IMAGE)
+        self._leave_inner()
         self.current = f
         self.shown = path
-        self.kind = vf.view_kind(f) if f is not None else vf.OTHER
+        self.kind = kind
         self.details = ""
         self.setWindowTitle(f"{path.name} — {branding.APP_NAME}")
         self.name_label.setText(path.name)
@@ -681,7 +797,10 @@ class ViewerWindow(QMainWindow):
         getattr(self, f"_show_{self.kind}")(f)
         self._update_nav()
 
-    def _stop_current(self) -> None:
+    def _stop_current(self, keep_picture: bool = False) -> None:
+        """Let go of the file shown. ``keep_picture``: another picture follows, so this one
+        stays on screen until that has loaded (no flash in between)."""
+        self._opening_timer.stop()
         self.text_file = None
         self.text.document().setModified(False)
         self.text.setReadOnly(True)
@@ -696,10 +815,16 @@ class ViewerWindow(QMainWindow):
             if playback.playing() and not playback.error:
                 self.mini.attach(playback)  # goes on under the list
             else:
+                self._remember_position(playback)
                 playback.close()
-        self.canvas.clear()
+        if keep_picture and self.stack.currentWidget() is self.canvas:
+            self.canvas.hold()
+        else:
+            self.canvas.clear()
+        self._update_awake()
 
     def _show_info(self, icon: str, text: str, title: str | None = None) -> None:
+        self._opening_timer.stop()
         name = title if title is not None else (self.current.name if self.current else "")
         self.info.show_info(icon, name, text)
         self.stack.setCurrentWidget(self.info)
@@ -717,12 +842,49 @@ class ViewerWindow(QMainWindow):
             playback = self.mini.detach()  # back from the mini player, still going
         else:
             playback = Playback(f.path, sound_only, self._volume, self)
-        self.media.attach(playback)  # picture output first, then the file opens
-        if (mini is None or mini.path != f.path) and not self.mini.playing():
-            playback.player.play()  # (with the mini player going, this one waits)
+            playback.set_muted(self._muted)
+            playback.start_at(self._positions.pop(f.path, 0))
+            playback.player.playbackStateChanged.connect(self._update_awake)
+            playback.failed.connect(lambda _message: self._playing_failed(playback))
         self.stack.setCurrentWidget(self.media)
+        self.media.attach(playback)  # picture output first, then the file opens
+        if mini is None or mini.path != f.path:
+            if self.mini.playing():
+                playback.player.pause()  # this one waits, showing its first picture
+            else:
+                playback.player.play()
         if sound_only and playback.levels is None:
             self._load_waveform(playback)
+
+    def _playing_failed(self, playback: Playback) -> None:
+        if playback is self.media.playback:
+            what = "sound" if playback.sound_only else "video"
+            self._show_info(
+                "alert", f"This {what} can't be played. The file may be damaged or incomplete."
+            )
+        elif playback is self.mini.playback:
+            self.mini.stop()
+
+    def _remember_position(self, playback: Playback) -> None:
+        """Coming back to a song or video goes on where it was left (not from its end)."""
+        at = playback.player.position()
+        if at >= RESUME_FROM_MS and not playback.at_end():
+            self._positions[playback.path] = at
+
+    def _update_awake(self, _state=None) -> None:
+        """The screen stays on while a video plays (not for songs)."""
+        players = (self.media.playback, self.mini.playback)
+        self._awake.set(any(p is not None and not p.sound_only and p.playing() for p in players))
+
+    def toggle_mute(self) -> None:
+        self._set_muted(not self._muted)
+
+    def _set_muted(self, muted: bool) -> None:
+        self._muted = muted
+        self.media.set_muted(muted)
+        for pb in (self.media.playback, self.mini.playback):
+            if pb is not None:
+                pb.set_muted(muted)
 
     def _load_waveform(self, playback: Playback) -> None:
         cancel = threading.Event()
@@ -749,6 +911,8 @@ class ViewerWindow(QMainWindow):
     def _set_volume(self, percent: int) -> None:
         self._volume = percent
         _settings().setValue(VOLUME_KEY, percent)
+        if self._muted and percent > 0:  # turning the volume means: let me hear it
+            self._set_muted(False)
         for pb in (self.media.playback, self.mini.playback):
             if pb is not None:
                 pb.set_volume(percent)
@@ -766,7 +930,10 @@ class ViewerWindow(QMainWindow):
 
     # ------------------------------------------------------------ each kind
     def _show_image(self, f: DetectedFile) -> None:
-        self._show_info("photo", "Opening…")
+        if self.stack.currentWidget() is self.canvas and self.canvas.image is not None:
+            self._opening_timer.start()  # the last picture stays until this one is there
+        else:
+            self._show_info("photo", "Opening…")
 
         def load() -> tuple[QImage | None, bool]:
             # imageCount() reads a whole GIF: decide here, not on the UI thread
@@ -786,6 +953,7 @@ class ViewerWindow(QMainWindow):
         self.tasks.submit("main", load, done, self._failed("This picture can't be opened."))
 
     def _image_ready(self, image: QImage | None) -> None:
+        self._opening_timer.stop()
         self.stack.setCurrentWidget(self.canvas)
         self.canvas.setFocus()
         if image is not None and not image.isNull():
@@ -1054,7 +1222,7 @@ class ViewerWindow(QMainWindow):
         leaf = name.rsplit("/", 1)[-1]
         self.inner_back.setText(f"←  {archive.path.name}")
         self.inner_label.setText(f"Inside {archive.path.name}: {name}")
-        self.inner_bar.show()
+        self.inner_bar.setVisible(not self.isFullScreen())
         self.setWindowTitle(f"{leaf} — {branding.APP_NAME}")
         self.name_label.setText(leaf)
         self._update_buttons()
@@ -1159,20 +1327,75 @@ class ViewerWindow(QMainWindow):
         if self.stack.currentWidget() is self.media:
             self._toggle_playback()
         else:
-            self.step(1)
+            self._page("down", lambda: self.step(1))
 
-    def toggle_full_screen(self) -> None:
-        if self.isFullScreen():
-            self.showNormal()
+    def _page(self, key: str, otherwise) -> None:
+        """Pages shown: scroll them. Anything else: ``otherwise`` (go through the files)."""
+        if self.stack.currentWidget() is self.pages:
+            self.pages.scroll_pages(key)
         else:
-            self.showFullScreen()
+            otherwise()
+
+    # ------------------------------------------------------------ full screen, controls
+    def toggle_full_screen(self) -> None:
+        self._set_full_screen(not self.isFullScreen())
+
+    def _set_full_screen(self, on: bool) -> None:
+        full = Qt.WindowState.WindowFullScreen  # the rest (maximised) stays for coming back
+        state = self.windowState()
+        self.setWindowState(state | full if on else state & ~full)
 
     def _leave_full_screen(self) -> None:
         if self.address.hasFocus():
             self.address.setText(browse.display(self.location) if self.location else "")
             self.stack.setFocus()
         elif self.isFullScreen():
-            self.showNormal()
+            self._set_full_screen(False)
+
+    def changeEvent(self, event) -> None:  # noqa: N802
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.WindowStateChange:  # also when the desktop did it
+            self._full_screen_changed()
+
+    def _full_screen_changed(self) -> None:
+        full = self.isFullScreen()
+        for w in (self.nav_bar, self.side, self.bottom_bar):
+            w.setVisible(not full)
+        self.inner_bar.setVisible(self.inner is not None and not full)
+        self.media.set_full_screen(full)
+        self.picture_bar.set_full_screen(full)
+        self._mouse_at = None
+        self._wake_controls()
+
+    def _stage_changed(self, _index: int = 0) -> None:
+        shown = self.stack.currentWidget()
+        for widget, shortcuts in self._own_shortcuts.items():
+            for shortcut in shortcuts:
+                shortcut.setEnabled(widget is shown)
+        self._wake_controls()
+
+    def _wake_controls(self) -> None:
+        """Show the player's / picture's controls; in full screen they go again after a while."""
+        self.media.controls.show()
+        self.picture_bar.setVisible(self.stack.currentWidget() is self.canvas)
+        self.stack.unsetCursor()
+        if self.isFullScreen():
+            self._hide_timer.start()
+        else:
+            self._hide_timer.stop()
+
+    def _hide_controls(self) -> None:
+        if not self.isFullScreen():
+            return
+        shown = self.stack.currentWidget()
+        if shown not in (self.media, self.canvas):
+            return
+        bar = self.media.controls if shown is self.media else self.picture_bar
+        if bar.underMouse() or QApplication.activePopupWidget() is not None:
+            self._hide_timer.start()  # in use
+            return
+        bar.hide()
+        self.stack.setCursor(Qt.CursorShape.BlankCursor)
 
     # ------------------------------------------------------------ side list thumbnails
     def _request_thumbs(self) -> None:
@@ -1208,6 +1431,13 @@ class ViewerWindow(QMainWindow):
         self._stop_current()
         self.archive.shutdown()
         self.mini.stop()
+        self._awake.set(False)
+        self._hide_timer.stop()
+        # this window may be shown again (it's kept): it must open the same file afresh then
+        self._leave_inner()
+        self._positions.clear()
+        self.current = self.shown = None
+        self._set_full_screen(False)
         old = self.watcher.directories()
         if old:
             self.watcher.removePaths(old)

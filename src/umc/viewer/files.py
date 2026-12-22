@@ -87,7 +87,7 @@ def kind_of_path(path: Path) -> str:
 
 def natural_key(name: str) -> list:
     """ "img2" before "img10", case-insensitive — like File Explorer sorts."""
-    return [int(p) if p.isdigit() else p.casefold() for p in re.split(r"(\d+)", name)]
+    return [int(p) if p.isdecimal() else p.casefold() for p in re.split(r"(\d+)", name)]
 
 
 def folder_items(path: Path) -> list[Path]:

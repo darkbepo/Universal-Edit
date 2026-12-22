@@ -403,6 +403,19 @@ QFrame#ViewerControls {
     background: @surface;
     border-top: 1px solid @border;
 }
+QPushButton#ViewerControl {
+    padding: 5px 7px;
+    border-radius: 8px;
+    border-color: transparent;
+    background: transparent;
+}
+QPushButton#ViewerControl:hover {
+    background: @bg;
+}
+QPushButton#ViewerControl:checked {
+    background: @accent_soft;
+    border-color: @accent;
+}
 QPlainTextEdit#ViewerText {
     background: @surface;
     border: none;

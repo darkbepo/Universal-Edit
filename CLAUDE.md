@@ -323,7 +323,7 @@ import). Things that differ there:
   `from_source()` then treat them as present. `scripts/build_deb.py` → `/opt/universal-edit`,
   `/usr/bin/universal-edit`; its `DEPENDS` list came from ldd + `dpkg -S` on the build (re-check
   after a Qt / PySide6 upgrade: a missing xcb library stops Qt's xcb platform from loading).
-  Desktop files come from `tools/linux_desktop.py` (`Exec=universal-edit --view %f`; the hidden
+  Desktop files come from `tools/linux_desktop.py` (`Exec=universal-edit --view %F`; the hidden
   "Convert with" entry `universal-edit_convert.desktop` (`--convert %F`) must sort *after* the
   main one — with no default set a double-click opens the first listed; same extension rules as
   Windows: no runnable scripts, no Convert for code). Linux desktops match MIME types:
@@ -1842,6 +1842,24 @@ Logs: `%LOCALAPPDATA%\UniversalEdit\umc.log` (Windows),
        stored execute bits, only where the new file is readable (= the user's umask; reading
        the umask itself would change it for every thread); 7Z keeps py7zr's restored bits minus
        set-uid / set-gid / sticky (`_plain_mode`). Tests `test_archive.py` "executable_bit".
+
+    8. ✅ Viewer round (owner, Dec 2026; spec `docs/specs/019-viewer-player-and-controls.md`).
+       Qt stops a player at its end and blanks the picture, and a stopped player shows nothing
+       when you seek: `Playback._on_status` pauses a finished video `END_REST_MS` before its end
+       instead (`at_end()`, `ended`), and `_on_frame` puts the last frame back so nothing flashes.
+       A dragged slider holds the player still (`begin_scrub` / `end_scrub`; buttons show
+       `active()`). Without a sound device Qt never ends a song (`_finish_silent_song`).
+       `step_frame` aims at the middle of the wanted frame (from the shown frame's `startTime`).
+       Speed / repeat belong to the file, mute to the window; places left are kept in memory
+       only (`_positions`). Letter shortcuts are per kind of file (`_own_shortcuts`: only one
+       set enabled, else Qt calls them ambiguous). Full screen hides every bar
+       (`_full_screen_changed`, from `changeEvent`), the controls after `HIDE_MS`; they take
+       room from the picture because nothing can be drawn over QVideoWidget. `keep_awake.py` =
+       ScreenSaver.Inhibit on its own D-Bus connection (closing it lets go: PySide can't send
+       the uint cookie). Several files (`--view %F`) = `browse.Together`; Windows starts one
+       copy per file, grouped within `VIEW_GROUP_SECONDS`. The viewer window is kept after
+       closing: `closeEvent` must reset what it shows. Try playback with a sound device
+       (PulseAudio null sink) as well as without: they behave differently.
 
 ## Handoff — read this first (for the next Claude account)
 

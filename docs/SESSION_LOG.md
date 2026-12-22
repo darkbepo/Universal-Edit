@@ -1,5 +1,12 @@
 # Session log
 
+## 2026-12-22: Viewer round (spec 019)
+- By: Claude Code · cloud · 2026-12-22 09:40
+- Done: Reviewed the viewer with real files, fixed 14 problems (video endings, scrubbing, files opened together, reopening, full screen, big folders …) and added media and picture controls.
+- Next: Owner's go-ahead for main, a release, then a check on beslintu (full screen, screen staying on, several files from GNOME Files). Ideas are in the backlog.
+- Blockers: None
+- Spec status: 019 in progress until released.
+
 ## 2026-12-19: Fixes from the big review (spec 018)
 - By: Claude Code · cloud · 2026-12-19 16:30
 - Done: Ran every conversion with defaults, the self-test and every editor with real files, and fixed what broke in four batches: images (16-bit and big pictures, EXIF / ICC, OCR of TIFF pages), converters (subtitle time shift, negative trim times, Pandoc metadata, archive paths, half-written outputs removed), editors (Excel row moves and formulas, YAML tags, multi-line SVG text, subtitle positions, files changed on disk, pasting audio at another rate) and the shell (Quick Convert messages, Properties renaming, status text, output folder problems).
