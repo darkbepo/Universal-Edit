@@ -30,3 +30,5 @@ tests (CLAUDE.md points here); add one line when a new kind of mistake costs you
 - e2e under a shell with no `LANG` (some containers): Chromium drops files given to
   `setInputFiles` by a path with non-ASCII letters (test output folders are named after the test,
   e.g. "Find file…"), so the page never sees them. Run with `LANG=C.UTF-8 LC_ALL=C.UTF-8`; CI has it.
+- Windows can't delete a file that is open, also not one a viewer thread is reading that moment
+  (picture, thumbnail): delete with a short retry (`_delete` in `test_viewer_player.py`).

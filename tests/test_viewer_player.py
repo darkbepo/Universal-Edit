@@ -3,6 +3,7 @@ speed, repeat, coming back to a file, full screen, files opened together."""
 
 import shutil
 import subprocess
+import time
 
 import pytest
 
@@ -11,6 +12,20 @@ pytest.importorskip("PySide6.QtMultimedia")
 
 from umc.viewer import browse  # noqa: E402
 from umc.viewer import files as vf  # noqa: E402
+
+
+def _delete(path):
+    """Windows can't delete a file while a worker thread still reads it (picture, thumbnail).
+    That passes in a moment; a file the viewer keeps open still fails the test."""
+    deadline = time.monotonic() + 5
+    while True:
+        try:
+            path.unlink()
+            return
+        except PermissionError:
+            if time.monotonic() > deadline:
+                raise
+            time.sleep(0.02)
 
 
 @pytest.fixture(scope="module")
@@ -309,7 +324,7 @@ def test_a_closed_viewer_opens_the_same_file_again(qtbot, viewer, folder):
 def test_a_closed_viewer_stays_quiet(qtbot, viewer, folder):
     viewer.open_path(folder / "img0.png")
     viewer._refresh_timer.start()  # the folder just changed
-    (folder / "img0.png").unlink()
+    _delete(folder / "img0.png")
     viewer.close()
     qtbot.wait(500)
     assert viewer.shown is None and viewer.media.playback is None
@@ -445,7 +460,7 @@ def test_files_from_different_folders_open_together(qtbot, folder, media):
     assert not w.up_button.isEnabled()
     w.step(1)
     assert w.shown == paths[1]
-    paths[0].unlink()  # the list follows
+    _delete(paths[0])  # the list follows
     qtbot.waitUntil(lambda: w.items == paths[1:3], timeout=5000)
     c.view(folder / "img1.png")  # one file: its folder again
     assert w.location == folder and w.back_button.isEnabled()
